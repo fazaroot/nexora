@@ -116,7 +116,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen">
+    <div className="app-shell min-h-screen">
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-72 border-r border-[var(--border)] bg-[rgba(8,11,18,.72)] p-4 backdrop-blur-xl lg:block">
         <button className="flex items-center gap-3" onClick={() => navigate('dashboard')}><Logo size={48} /><span className="text-left"><strong className="block text-xl">NEXORA</strong><span className="muted text-xs">Faza X Maulana • Personal Command Center</span></span></button>
         <nav className="mt-6 space-y-1">{navItems.map((item) => <NavButton key={item.id} item={item} active={page === item.id} unread={item.id === 'notifications' ? unread : 0} onClick={() => navigate(item.id)} />)}</nav>
@@ -133,7 +133,7 @@ export default function App() {
         </div>
       </header>
 
-      <main className="safe-bottom mx-auto max-w-6xl px-4 py-4 lg:ml-72 lg:pb-8">
+      <main className="safe-bottom mx-auto w-full min-w-0 max-w-6xl overflow-x-hidden px-4 py-4 lg:ml-72 lg:pb-8">
         <AnimatePresence mode="wait">
           <motion.div key={page} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: .18 }}>
             {page === 'dashboard' && <Dashboard navigate={navigate} settings={settings} />}
@@ -153,14 +153,14 @@ export default function App() {
 
       <nav className="bottom-nav fixed inset-x-3 z-30 grid grid-cols-5 rounded-3xl border border-[var(--border)] bg-[rgba(13,17,27,.92)] p-2 shadow-2xl backdrop-blur-xl lg:hidden">
         {primaryNav.map((item) => <BottomButton key={item.id} item={item} active={page === item.id} onClick={() => navigate(item.id)} />)}
-        <button className="flex flex-col items-center gap-1 rounded-2xl px-2 py-2 text-[11px] font-bold text-[var(--muted)]" onClick={() => setMenuOpen(true)}><Menu size={20} />Lainnya</button>
+        <button className="flex min-w-0 flex-col items-center gap-1 rounded-2xl px-1 py-2 text-[11px] font-bold text-[var(--muted)]" onClick={() => setMenuOpen(true)}><Menu size={20} /><span className="max-w-full truncate">Lainnya</span></button>
       </nav>
 
       <button className="fab-safe btn btn-primary fixed right-4 z-30 !rounded-full !p-4 shadow-neon lg:bottom-6" onClick={() => setMenuOpen(true)} aria-label="Aksi cepat"><Sparkles size={20} /></button>
 
       <AnimatePresence>
-        {menuOpen && <motion.div className="fixed inset-0 z-40 bg-black/55 p-4" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setMenuOpen(false)}>
-          <motion.div className="glass mx-auto mt-16 max-w-md p-4" initial={{ y: 18, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 12, opacity: 0 }} onClick={(event) => event.stopPropagation()}>
+        {menuOpen && <motion.div className="fixed inset-0 z-40 overflow-y-auto bg-black/55 p-4" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setMenuOpen(false)}>
+          <motion.div className="glass mx-auto mt-10 max-h-[calc(100dvh-6rem)] w-full max-w-md overflow-y-auto p-4" initial={{ y: 18, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 12, opacity: 0 }} onClick={(event) => event.stopPropagation()}>
             <div className="mb-3 flex items-center justify-between"><strong>Semua Modul</strong><button className="btn !px-2" onClick={() => setMenuOpen(false)}><X size={16} /></button></div>
             <div className="grid grid-cols-2 gap-2">{navItems.map((item) => <NavButton key={item.id} item={item} active={page === item.id} unread={item.id === 'notifications' ? unread : 0} onClick={() => navigate(item.id)} />)}</div>
           </motion.div>
@@ -179,5 +179,5 @@ function NavButton({ item, active, unread, onClick }: { item: { id: PageId; labe
 
 function BottomButton({ item, active, onClick }: { item: { id: PageId; label: string; icon: typeof Home }; active: boolean; onClick: () => void }) {
   const Icon = item.icon;
-  return <button className={`flex flex-col items-center gap-1 rounded-2xl px-2 py-2 text-[11px] font-bold ${active ? 'bg-[rgba(255,121,0,.16)] text-[var(--accent-3)]' : 'text-[var(--muted)]'}`} onClick={onClick}><Icon size={20} />{item.label}</button>;
+  return <button className={`flex min-w-0 flex-col items-center gap-1 rounded-2xl px-1 py-2 text-[11px] font-bold ${active ? 'bg-[rgba(255,121,0,.16)] text-[var(--accent-3)]' : 'text-[var(--muted)]'}`} onClick={onClick}><Icon size={20} /><span className="max-w-full truncate">{item.label}</span></button>;
 }

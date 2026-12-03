@@ -8,7 +8,7 @@
 
 ## Data flow
 
-The frontend calls Tauri commands through `src/lib/api.ts`. In a browser preview, the same API surface falls back to local storage for local modules and direct provider fetches where CORS permits. In the Android app, Rust performs provider requests and SSH connections so the WebView does not need broad network privileges.
+The frontend calls Tauri commands through `src/lib/api.ts`. In a browser preview, the same API surface falls back to local storage for local modules and direct provider fetches where CORS permits. In the Android app, Rust performs provider requests and SSH connections so the WebView does not need broad network privileges. The app shell locks page zoom and horizontal overflow; only future document-viewer surfaces should opt into pinch zoom with the `zoom-allow` class. The homepage is a compact launcher/summary, while detailed data stays on each module page.
 
 ## Offline-first rules
 
