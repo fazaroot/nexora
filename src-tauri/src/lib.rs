@@ -87,7 +87,10 @@ fn find_local_root(app: &AppHandle, root_path: &str) -> Result<(PathBuf, bool), 
 }
 
 fn resolve_auth(store: &Store, server: &VpsServer, input: AuthInput) -> Result<SshAuth, String> {
-    let mut auth = SshAuth { password: input.password, private_key: input.private_key, key_passphrase: input.key_passphrase };
+    if server.auth_method == "none" {
+        return Ok(SshAuth { password: None, private_key: None, key_passphrase: None, none: true });
+    }
+    let mut auth = SshAuth { password: input.password, private_key: input.private_key, key_passphrase: input.key_passphrase, none: false };
     if input.use_saved_secret.unwrap_or(false) {
         if auth.password.is_none() {
             auth.password = store.get_vps_secret(&server.id, "password").map_err(|e| e.to_string())?;
@@ -465,6 +468,21 @@ fn crypto_indicators(klines: Vec<Kline>) -> IndicatorSet {
 }
 
 #[tauri::command]
+fn crypto_trade_plan(input: crypto::TradePlanInput) -> CmdResult<crypto::TradePlanOutput> {
+    crypto::trade_plan(input).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn crypto_position_size(input: crypto::PositionSizeInput) -> CmdResult<crypto::PositionSizeOutput> {
+    crypto::position_size(input).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn crypto_ladder(input: crypto::LadderInput) -> CmdResult<crypto::LadderOutput> {
+    crypto::ladder_plan(input).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn earthquake_refresh(state: State<'_, AppState>) -> CmdResult<EarthquakeRefresh> {
     let (records, raw, errors) = earthquake::fetch_all_bmkg().await.map_err(|e| e.to_string())?;
     let (inserted, notifications_created, stored) = {
@@ -598,7 +616,7 @@ pub fn run() {
             list_vps_servers, save_vps_server, delete_vps_server, vps_connection_history, vault_status, vault_setup, vault_unlock, vault_lock, save_vps_secret, delete_vps_secret,
             vps_test_connection, vps_metrics, vps_tool, ssh_open_session, ssh_send_input, ssh_poll_output, ssh_close_session, classify_command,
             local_device_info, local_roots_command, local_list_directory, local_create_directory, local_rename_entry, local_delete_entry, local_read_text, local_run_command,
-            list_watchlist, add_watchlist, update_watchlist, delete_watchlist, list_alerts, save_alert, delete_alert, crypto_overview, crypto_ticker, crypto_klines, crypto_indicators,
+            list_watchlist, add_watchlist, update_watchlist, delete_watchlist, list_alerts, save_alert, delete_alert, crypto_overview, crypto_ticker, crypto_klines, crypto_indicators, crypto_trade_plan, crypto_position_size, crypto_ladder,
             earthquake_refresh, list_earthquakes, earthquake_distance, weather_fetch,
             list_world_clocks, save_world_clock, delete_world_clock, convert_time,
             list_events, save_event, delete_event, list_notes, save_note, delete_note, list_tasks, save_task, delete_task,

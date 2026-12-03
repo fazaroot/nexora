@@ -30,6 +30,7 @@ Android builds require JDK 17, Android SDK/NDK, and Rust Android targets. GitHub
 ## Security notes
 
 - SSH host-key verification is enabled by default. Unknown host keys require explicit user confirmation; changed keys are blocked.
-- VPS passwords and SSH private keys are never stored in plaintext SQLite columns. Saved secrets are encrypted with a passphrase-derived vault key.
+- VPS passwords and SSH private keys are never stored in plaintext SQLite columns. Saved secrets are encrypted with a passphrase-derived vault key. SSH auth can be password, private key, or none for servers that explicitly allow none authentication.
+- Crypto trading tools are simulations only: candlestick overlays and spot/futures PnL, TP/SL, liquidation-estimate, position-size, and ladder calculators do not place exchange orders.
 - Crypto features are informational only. NEXORA does not custody assets or place trades.
 - No API secrets are hardcoded.

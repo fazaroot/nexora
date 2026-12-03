@@ -163,7 +163,7 @@ impl Store {
         let host = required(&input.host, "host")?;
         let username = required(&input.username, "username")?;
         if input.port == 0 { return Err(NexoraError::Validation("port must be between 1 and 65535".to_string())); }
-        if !["password", "key"].contains(&input.auth_method.as_str()) { return Err(NexoraError::Validation("auth_method must be password or key".to_string())); }
+        if !["password", "key", "none"].contains(&input.auth_method.as_str()) { return Err(NexoraError::Validation("auth_method must be password, key, or none".to_string())); }
         let server_id = input.id.clone().unwrap_or_else(id);
         let timestamp = now();
         self.conn.execute(
@@ -503,5 +503,12 @@ mod tests {
         assert_eq!(store.get_vps_secret(&server.id, "password").unwrap().unwrap(), "secret-value");
         store.vault_lock();
         assert!(store.get_vps_secret(&server.id, "password").is_err());
+    }
+
+    #[test]
+    fn vps_none_auth_profile_is_allowed() {
+        let mut store = Store::open_in_memory().unwrap();
+        let server = store.save_vps_server(VpsServerInput { id: None, name: "Open".into(), host: "example.com".into(), port: 22, username: "guest".into(), auth_method: "none".into(), os: String::new(), description: String::new(), backup_path: None }).unwrap();
+        assert_eq!(server.auth_method, "none");
     }
 }

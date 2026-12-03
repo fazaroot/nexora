@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import type {
   AppInfo, AuthInput, CalendarEvent, CalendarEventInput, ConnectionHistory, CryptoAlert, CryptoOverview, CryptoWatchlistItem,
-  DashboardWidget, EarthquakeRecord, EarthquakeRefresh, ExecOutput, IndicatorSet, Kline, LocalCommandOutput, LocalDeviceInfo, LocalDirectory, LocalRoot, Note, NoteInput, NotificationItem,
+  DashboardWidget, EarthquakeRecord, EarthquakeRefresh, ExecOutput, IndicatorSet, Kline, LadderInput, LadderOutput, LocalCommandOutput, LocalDeviceInfo, LocalDirectory, LocalRoot, Note, NoteInput, NotificationItem, PositionSizeInput, PositionSizeOutput, TradePlanInput, TradePlanOutput,
   SshTestResult, StorageInfo, TaskInput, TaskItem, Ticker24h, VaultStatus, VpsMetrics, VpsServer, VpsServerInput, WeatherSummary, WorldClock,
 } from './types';
 
@@ -86,6 +86,43 @@ function calculateIndicators(klines: Kline[]): IndicatorSet {
     upper = sma20 + 2 * std; lower = sma20 - 2 * std;
   }
   return { sma_20: sma20, ema_20: ema(closes, 20), rsi_14: null, macd: null, macd_signal: null, bollinger_upper: upper, bollinger_middle: sma20, bollinger_lower: lower, atr_14: null, calculated: true };
+}
+
+function calculateTradePlan(input: TradePlanInput): TradePlanOutput {
+  const dir = input.side === 'short' ? -1 : 1;
+  const leverage = input.mode === 'spot' ? 1 : Math.min(125, Math.max(1, input.leverage));
+  const fee = Math.min(0.1, Math.max(0, input.fee_percent / 100));
+  const notional = input.margin_usdt * leverage;
+  const quantity = notional / input.entry_price;
+  const pnlAt = (price: number) => dir * (price - input.entry_price) * quantity - (notional * fee + quantity * price * fee);
+  const pnlCurrent = pnlAt(input.current_price);
+  const pnlTp = input.take_profit_price ? pnlAt(input.take_profit_price) : null;
+  const pnlSl = input.stop_loss_price ? pnlAt(input.stop_loss_price) : null;
+  const roi = (pnl: number) => pnl / input.margin_usdt * 100;
+  const mmr = Math.min(0.5, Math.max(0, input.maintenance_margin_percent / 100));
+  const liquidation = input.mode === 'futures' ? (dir > 0 ? input.entry_price * (1 - 1 / leverage + mmr) : input.entry_price * (1 + 1 / leverage - mmr)) : null;
+  return { quantity, notional_usdt: notional, pnl_current_usdt: pnlCurrent, pnl_tp_usdt: pnlTp, pnl_sl_usdt: pnlSl, roi_current_percent: roi(pnlCurrent), roi_tp_percent: pnlTp === null ? null : roi(pnlTp), roi_sl_percent: pnlSl === null ? null : roi(pnlSl), risk_reward: pnlTp !== null && pnlSl !== null && pnlSl < 0 ? pnlTp / Math.abs(pnlSl) : null, break_even_price: dir > 0 ? input.entry_price * (1 + fee) / Math.max(0.000001, 1 - fee) : input.entry_price * (1 - fee) / (1 + fee), liquidation_price: liquidation && liquidation > 0 ? liquidation : null, fee_estimate_usdt: notional * fee + quantity * input.current_price * fee };
+}
+
+function calculatePositionSize(input: PositionSizeInput): PositionSizeOutput {
+  const risk = input.account_balance_usdt * Math.max(0, input.risk_percent / 100);
+  const fee = Math.min(0.1, Math.max(0, input.fee_percent / 100));
+  const quantity = risk / (Math.abs(input.entry_price - input.stop_loss_price) + (input.entry_price + input.stop_loss_price) * fee);
+  const notional = quantity * input.entry_price;
+  return { risk_usdt: risk, quantity, notional_usdt: notional, margin_required_usdt: notional / Math.min(125, Math.max(1, input.leverage)) };
+}
+
+function calculateLadder(input: LadderInput): LadderOutput {
+  const steps = Math.min(20, Math.max(1, Math.round(input.steps)));
+  const spacing = Math.min(0.9, Math.max(0, input.spacing_percent / 100));
+  const leverage = Math.min(125, Math.max(1, input.leverage));
+  const marginEach = input.total_margin_usdt / steps;
+  const entries = Array.from({ length: steps }, (_, index) => {
+    const price = input.start_price * (input.side === 'short' ? (1 + spacing) ** index : (1 - spacing) ** index);
+    return { price, margin_usdt: marginEach, quantity: marginEach * leverage / price };
+  });
+  const totalQuantity = entries.reduce((sum, entry) => sum + entry.quantity, 0);
+  return { entries, average_entry_price: entries.reduce((sum, entry) => sum + entry.price * entry.quantity, 0) / totalQuantity, total_quantity: totalQuantity, total_notional_usdt: input.total_margin_usdt * leverage };
 }
 
 function parseBmkg(raw: any, source: string): EarthquakeRecord[] {
@@ -194,6 +231,9 @@ export const api = {
     return raw.map((row: any[]) => ({ open_time: row[0], open: Number(row[1]), high: Number(row[2]), low: Number(row[3]), close: Number(row[4]), volume: Number(row[5]), close_time: row[6] }));
   },
   async cryptoIndicators(klines: Kline[]): Promise<IndicatorSet> { return isTauri ? call('crypto_indicators', { klines }) : calculateIndicators(klines); },
+  async cryptoTradePlan(input: TradePlanInput): Promise<TradePlanOutput> { return isTauri ? call('crypto_trade_plan', { input }) : calculateTradePlan(input); },
+  async cryptoPositionSize(input: PositionSizeInput): Promise<PositionSizeOutput> { return isTauri ? call('crypto_position_size', { input }) : calculatePositionSize(input); },
+  async cryptoLadder(input: LadderInput): Promise<LadderOutput> { return isTauri ? call('crypto_ladder', { input }) : calculateLadder(input); },
 
   async earthquakeRefresh(): Promise<EarthquakeRefresh> {
     if (isTauri) return call('earthquake_refresh');

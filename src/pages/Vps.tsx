@@ -144,7 +144,7 @@ export function VpsPage() {
             <button key={server.id} className={`glass-soft p-3 text-left ${selected?.id === server.id ? 'outline outline-1 outline-[var(--accent)]' : ''}`} onClick={() => setSelectedId(server.id)}>
               <div className="flex items-center justify-between gap-2"><strong>{server.name}</strong><StatusPill tone={server.status === 'online' ? 'success' : server.status === 'error' ? 'error' : 'muted'}>{server.status}</StatusPill></div>
               <p className="muted mt-1 text-sm">{server.username}@{server.host}:{server.port}</p>
-              <p className="faint text-xs">Terakhir: {formatDateTime(server.last_connection_at)} • Secret: {server.has_saved_secret ? 'tersimpan' : 'belum'}</p>
+              <p className="faint text-xs">Terakhir: {formatDateTime(server.last_connection_at)} • Auth: {server.auth_method === 'none' ? 'none' : server.has_saved_secret ? 'secret tersimpan' : 'secret belum'}</p>
             </button>
           ))}
         </div>
@@ -160,11 +160,12 @@ export function VpsPage() {
           <Field label="Host / IP"><input className="input" value={form.host} onChange={(e) => setForm({ ...form, host: e.target.value })} /></Field>
           <Field label="Port SSH"><input className="input" type="number" value={form.port} onChange={(e) => setForm({ ...form, port: Number(e.target.value) })} /></Field>
           <Field label="Username"><input className="input" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} /></Field>
-          <Field label="Metode auth"><select className="input" value={form.auth_method} onChange={(e) => setForm({ ...form, auth_method: e.target.value })}><option value="password">Password</option><option value="key">SSH key</option></select></Field>
+          <Field label="Metode auth"><select className="input" value={form.auth_method} onChange={(e) => setForm({ ...form, auth_method: e.target.value })}><option value="password">Password</option><option value="key">SSH key</option><option value="none">None (tanpa password/key)</option></select></Field>
           <Field label="OS"><input className="input" value={form.os} onChange={(e) => setForm({ ...form, os: e.target.value })} placeholder="Debian 12" /></Field>
           <Field label="Path backup opsional"><input className="input" value={form.backup_path ?? ''} onChange={(e) => setForm({ ...form, backup_path: e.target.value })} placeholder="/var/backups" /></Field>
           <Field label="Deskripsi"><input className="input" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></Field>
         </div>
+        {form.auth_method === 'none' && <p className="glass-soft mt-3 p-3 text-sm">Mode none hanya berhasil jika server SSH memang mengizinkan autentikasi none untuk username tersebut. Host key tetap diverifikasi.</p>}
         <div className="mt-4 flex flex-wrap gap-2">
           <button className="btn btn-primary" onClick={saveServer}><Save size={16} /> Simpan profil</button>
           {selected && <button className="btn btn-danger" onClick={() => deleteServer(selected)}><Trash2 size={16} /> Hapus</button>}
@@ -174,6 +175,7 @@ export function VpsPage() {
 
       {selected && <Card>
         <SectionTitle title="Autentikasi & Vault" subtitle="Vault memakai passphrase untuk mengenkripsi secret tersimpan. Android Keystore wrapping belum diklaim sebelum plugin native terverifikasi." />
+        {selected.auth_method === 'none' ? <div className="glass-soft p-3 text-sm">Profil ini memakai auth <strong>none</strong>. Tidak ada password/private key yang dikirim; koneksi hanya berhasil jika server mengizinkan none auth. Verifikasi host key tetap aktif.</div> : <>
         <div className="grid gap-3 md:grid-cols-2">
           <Field label="Password SSH (transien)"><input className="input" type="password" value={auth.password ?? ''} onChange={(e) => setAuth({ ...auth, password: e.target.value })} autoComplete="current-password" /></Field>
           <Field label="Passphrase key"><input className="input" type="password" value={auth.key_passphrase ?? ''} onChange={(e) => setAuth({ ...auth, key_passphrase: e.target.value })} /></Field>
@@ -192,6 +194,7 @@ export function VpsPage() {
           <button className="btn" disabled={!vault.unlocked} onClick={() => saveSecret('private_key', auth.private_key)}>Simpan private key</button>
           <button className="btn" disabled={!vault.unlocked} onClick={() => saveSecret('key_passphrase', auth.key_passphrase)}>Simpan passphrase key</button>
         </div>
+        </>}
         <div className="mt-4 flex flex-wrap gap-2">
           <button className="btn btn-primary" onClick={testConnection}><ShieldCheck size={16} /> Tes koneksi</button>
           <button className="btn" onClick={fetchMetrics}><RefreshCw size={16} /> Ambil metrics</button>

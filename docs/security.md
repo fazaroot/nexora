@@ -3,6 +3,7 @@
 ## SSH
 
 - Host-key verification is on by default.
+- SSH auth methods are password, private key, or none. None sends no password/key and only works when the server explicitly allows SSH none authentication for that username; it does not bypass host-key verification.
 - First contact returns the server fingerprint for explicit user confirmation.
 - A changed fingerprint is blocked and recorded in connection history.
 - Monitoring commands are fixed read-only commands chosen by NEXORA, not arbitrary frontend-supplied shell strings.

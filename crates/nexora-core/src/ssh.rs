@@ -11,6 +11,7 @@ pub struct SshAuth {
     pub password: Option<String>,
     pub private_key: Option<String>,
     pub key_passphrase: Option<String>,
+    pub none: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -70,13 +71,15 @@ async fn connect(server: &VpsServer, auth: &SshAuth, expected_fingerprint: Optio
         .map_err(|_| NexoraError::Ssh("SSH connection timed out".to_string()))?
         .map_err(|err| host_key_or_ssh_error(err, &host_key_error))?;
     let fingerprint = seen.lock().ok().and_then(|value| value.clone()).unwrap_or_default();
-    let authenticated = if let Some(private_key) = &auth.private_key {
+    let authenticated = if auth.none || server.auth_method == "none" {
+        session.authenticate_none(&server.username).await.map_err(|err| NexoraError::Ssh(err.to_string()))?
+    } else if let Some(private_key) = &auth.private_key {
         let key_pair = russh::keys::decode_secret_key(private_key, auth.key_passphrase.as_deref()).map_err(|err| NexoraError::Ssh(format!("invalid SSH private key: {err}")))?;
         session.authenticate_publickey(&server.username, russh::keys::PrivateKeyWithHashAlg::new(Arc::new(key_pair), Some(russh::keys::HashAlg::Sha256))).await.map_err(|err| NexoraError::Ssh(err.to_string()))?
     } else if let Some(password) = &auth.password {
         session.authenticate_password(&server.username, password).await.map_err(|err| NexoraError::Ssh(err.to_string()))?
     } else {
-        return Err(NexoraError::Validation("SSH password or private key is required".to_string()));
+        return Err(NexoraError::Validation("SSH password, private key, or none auth is required".to_string()));
     };
     if !authenticated.success() {
         return Err(NexoraError::Ssh("SSH authentication failed".to_string()));

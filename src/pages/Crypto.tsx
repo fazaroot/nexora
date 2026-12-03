@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BellPlus, Pin, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { api } from '../lib/api';
-import type { CryptoAlert, CryptoOverview, CryptoWatchlistItem, IndicatorSet, Kline, Ticker24h } from '../lib/types';
+import type { CryptoAlert, CryptoOverview, CryptoWatchlistItem, IndicatorSet, Kline, LadderOutput, PositionSizeOutput, Ticker24h, TradePlanOutput } from '../lib/types';
 import { formatCompactUsd, formatNumber, formatUsd, isStale, timeAgo } from '../lib/utils';
 import { CandleChart, LineChart, Sparkline } from '../components/Charts';
 import { Card, EmptyState, ErrorBox, Field, Loading, SectionTitle, StatusPill, SuccessBox } from '../components/ui';
@@ -15,7 +15,28 @@ export function CryptoPage() {
   const [compareKlines, setCompareKlines] = useState<Kline[]>([]);
   const [indicators, setIndicators] = useState<IndicatorSet | null>(null);
   const [interval, setIntervalValue] = useState('1h');
-  const [chartMode, setChartMode] = useState<'line' | 'candle'>('line');
+  const [chartMode, setChartMode] = useState<'line' | 'candle'>('candle');
+  const [showVolume, setShowVolume] = useState(true);
+  const [showMa, setShowMa] = useState(true);
+  const [showBollinger, setShowBollinger] = useState(false);
+  const [showFib, setShowFib] = useState(false);
+  const [showSr, setShowSr] = useState(true);
+  const [tradeMode, setTradeMode] = useState<'spot' | 'futures'>('futures');
+  const [tradeSide, setTradeSide] = useState<'long' | 'short'>('long');
+  const [margin, setMargin] = useState('100');
+  const [entryPrice, setEntryPrice] = useState('');
+  const [tpPrice, setTpPrice] = useState('');
+  const [slPrice, setSlPrice] = useState('');
+  const [leverage, setLeverage] = useState('10');
+  const [feePercent, setFeePercent] = useState('0.05');
+  const [maintenancePercent, setMaintenancePercent] = useState('0.5');
+  const [accountBalance, setAccountBalance] = useState('1000');
+  const [riskPercent, setRiskPercent] = useState('1');
+  const [ladderSteps, setLadderSteps] = useState('5');
+  const [ladderSpacing, setLadderSpacing] = useState('2');
+  const [tradePlan, setTradePlan] = useState<TradePlanOutput | null>(null);
+  const [positionSize, setPositionSize] = useState<PositionSizeOutput | null>(null);
+  const [ladder, setLadder] = useState<LadderOutput | null>(null);
   const [compare, setCompare] = useState(false);
   const [newSymbol, setNewSymbol] = useState('');
   const [groupName, setGroupName] = useState('Main');
@@ -33,6 +54,7 @@ export function CryptoPage() {
 
   const tickerMap = useMemo(() => new Map(overview?.tickers.map((ticker) => [ticker.symbol, ticker]) ?? []), [overview]);
   const selectedTicker: Ticker24h | undefined = tickerMap.get(selectedSymbol);
+  const currentPrice = live?.price ?? selectedTicker?.price ?? klines[klines.length - 1]?.close ?? 0;
   const selectedMarketCap = overview?.market_caps.find((asset) => `${asset.symbol}USDT` === selectedSymbol || asset.symbol === selectedSymbol.replace('USDT', ''));
   const groups = useMemo(() => Array.from(new Set(watchlist.map((item) => item.group_name))), [watchlist]);
   const visibleWatchlist = useMemo(() => {
@@ -96,6 +118,31 @@ export function CryptoPage() {
 
   const run = async (fn: () => Promise<void>) => { setError(''); setSuccess(''); try { await fn(); } catch (err) { setError(String(err)); } };
 
+  const calculateTrade = async () => {
+    const entry = Number(entryPrice) || currentPrice;
+    if (!entry || !currentPrice) throw new Error('Harga entry/current belum tersedia. Refresh market dulu.');
+    const plan = await api.cryptoTradePlan({
+      mode: tradeMode,
+      side: tradeMode === 'spot' ? 'long' : tradeSide,
+      margin_usdt: Number(margin),
+      entry_price: entry,
+      current_price: currentPrice,
+      take_profit_price: Number(tpPrice) || null,
+      stop_loss_price: Number(slPrice) || null,
+      leverage: Number(leverage),
+      fee_percent: Number(feePercent),
+      maintenance_margin_percent: Number(maintenancePercent),
+    });
+    setTradePlan(plan);
+    if (Number(slPrice) > 0) {
+      setPositionSize(await api.cryptoPositionSize({ account_balance_usdt: Number(accountBalance), risk_percent: Number(riskPercent), entry_price: entry, stop_loss_price: Number(slPrice), leverage: tradeMode === 'spot' ? 1 : Number(leverage), fee_percent: Number(feePercent) }));
+    } else setPositionSize(null);
+    setLadder(await api.cryptoLadder({ side: tradeMode === 'spot' ? 'long' : tradeSide, total_margin_usdt: Number(margin), start_price: entry, steps: Number(ladderSteps), spacing_percent: Number(ladderSpacing), leverage: tradeMode === 'spot' ? 1 : Number(leverage) }));
+  };
+
+  useEffect(() => { if (currentPrice && !entryPrice) setEntryPrice(String(currentPrice)); }, [currentPrice, entryPrice]);
+  useEffect(() => { if (currentPrice) calculateTrade().catch(() => undefined); }, [tradeMode, tradeSide, margin, entryPrice, tpPrice, slPrice, leverage, feePercent, maintenancePercent, accountBalance, riskPercent, ladderSteps, ladderSpacing, currentPrice]);
+
   return (
     <div className="space-y-4">
       <Card>
@@ -157,12 +204,19 @@ export function CryptoPage() {
           <Metric label="WS age" value={live ? `${Math.max(0, Math.round((Date.now() - live.at) / 1000))} dtk` : '—'} />
         </div>
         <div className="mt-4 flex flex-wrap gap-2">
-          {['15m', '1h', '4h', '1d', '1w'].map((value) => <button key={value} className={`btn ${interval === value ? 'btn-primary' : ''}`} onClick={() => setIntervalValue(value)}>{value}</button>)}
+          {['1m', '5m', '15m', '30m', '1h', '2h', '4h', '6h', '12h', '1d', '1w'].map((value) => <button key={value} className={`btn ${interval === value ? 'btn-primary' : ''}`} onClick={() => setIntervalValue(value)}>{value}</button>)}
           <button className={`btn ${chartMode === 'line' ? 'btn-primary' : ''}`} onClick={() => setChartMode('line')}>Line</button>
           <button className={`btn ${chartMode === 'candle' ? 'btn-primary' : ''}`} onClick={() => setChartMode('candle')}>Candle</button>
           <label className="chip"><input type="checkbox" checked={compare} onChange={(e) => setCompare(e.target.checked)} /> Bandingkan BTC</label>
         </div>
-        <div className="mt-4">{chartMode === 'line' ? <LineChart klines={klines} compare={compare ? compareKlines : undefined} /> : <CandleChart klines={klines} />}</div>
+        {chartMode === 'candle' && <div className="mt-2 flex flex-wrap gap-2">
+          <label className="chip"><input type="checkbox" checked={showVolume} onChange={(e) => setShowVolume(e.target.checked)} /> Volume</label>
+          <label className="chip"><input type="checkbox" checked={showMa} onChange={(e) => setShowMa(e.target.checked)} /> SMA/EMA</label>
+          <label className="chip"><input type="checkbox" checked={showBollinger} onChange={(e) => setShowBollinger(e.target.checked)} /> Bollinger</label>
+          <label className="chip"><input type="checkbox" checked={showFib} onChange={(e) => setShowFib(e.target.checked)} /> Fibonacci</label>
+          <label className="chip"><input type="checkbox" checked={showSr} onChange={(e) => setShowSr(e.target.checked)} /> Support/Resistance</label>
+        </div>}
+        <div className="mt-4">{chartMode === 'line' ? <LineChart klines={klines} compare={compare ? compareKlines : undefined} /> : <CandleChart klines={klines} levels={{ entry: Number(entryPrice) || currentPrice, takeProfit: Number(tpPrice) || null, stopLoss: Number(slPrice) || null, liquidation: tradePlan?.liquidation_price, breakEven: tradePlan?.break_even_price }} showVolume={showVolume} showMovingAverages={showMa} showBollinger={showBollinger} showFibonacci={showFib} showSupportResistance={showSr} />}</div>
         {indicators && <div className="mt-4 grid gap-3 md:grid-cols-4">
           <Metric label="SMA 20 (calc)" value={formatUsd(indicators.sma_20)} />
           <Metric label="EMA 20 (calc)" value={formatUsd(indicators.ema_20)} />
@@ -172,6 +226,57 @@ export function CryptoPage() {
           <Metric label="MACD signal" value={formatNumber(indicators.macd_signal, 4)} />
           <Metric label="Bollinger atas" value={formatUsd(indicators.bollinger_upper)} />
           <Metric label="Bollinger bawah" value={formatUsd(indicators.bollinger_lower)} />
+        </div>}
+      </Card>
+
+      <Card>
+        <SectionTitle title="Tools Trading — Simulasi Spot & Futures" subtitle="Kalkulator edukasi saja: tidak memasang order dan tidak memakai API key exchange. TP/SL digambar di chart; likuidasi adalah estimasi isolated sederhana." />
+        <div className="flex flex-wrap gap-2">
+          <button className={`btn ${tradeMode === 'spot' ? 'btn-primary' : ''}`} onClick={() => setTradeMode('spot')}>Spot</button>
+          <button className={`btn ${tradeMode === 'futures' ? 'btn-primary' : ''}`} onClick={() => setTradeMode('futures')}>Futures</button>
+          <button className={`btn ${tradeSide === 'long' ? 'btn-primary' : ''}`} onClick={() => setTradeSide('long')}>Long</button>
+          <button className={`btn ${tradeSide === 'short' ? 'btn-primary' : ''}`} disabled={tradeMode === 'spot'} onClick={() => setTradeSide('short')}>Short</button>
+          <button className="btn" onClick={() => { setEntryPrice(String(currentPrice)); setTpPrice(String(currentPrice * (tradeSide === 'short' ? 0.95 : 1.05))); setSlPrice(String(currentPrice * (tradeSide === 'short' ? 1.025 : 0.975))); }}>Isi TP/SL 5% / 2.5%</button>
+        </div>
+        <div className="mt-4 grid gap-3 md:grid-cols-3">
+          <Field label="Margin / modal (USDT)"><input className="input" type="number" value={margin} onChange={(e) => setMargin(e.target.value)} /></Field>
+          <Field label="Entry price"><input className="input" type="number" value={entryPrice} onChange={(e) => setEntryPrice(e.target.value)} /></Field>
+          <Field label="Harga sekarang"><input className="input" value={currentPrice ? String(currentPrice) : ''} readOnly /></Field>
+          <Field label="Take Profit (TP)"><input className="input" type="number" value={tpPrice} onChange={(e) => setTpPrice(e.target.value)} /></Field>
+          <Field label="Stop Loss (SL)"><input className="input" type="number" value={slPrice} onChange={(e) => setSlPrice(e.target.value)} /></Field>
+          <Field label="Leverage futures"><input className="input" type="number" disabled={tradeMode === 'spot'} value={tradeMode === 'spot' ? '1' : leverage} onChange={(e) => setLeverage(e.target.value)} /></Field>
+          <Field label="Fee per sisi (%)"><input className="input" type="number" step="0.01" value={feePercent} onChange={(e) => setFeePercent(e.target.value)} /></Field>
+          <Field label="Maintenance margin (%)"><input className="input" type="number" step="0.1" disabled={tradeMode === 'spot'} value={maintenancePercent} onChange={(e) => setMaintenancePercent(e.target.value)} /></Field>
+          <Field label="Saldo akun (USDT)"><input className="input" type="number" value={accountBalance} onChange={(e) => setAccountBalance(e.target.value)} /></Field>
+          <Field label="Risiko per trade (%)"><input className="input" type="number" step="0.1" value={riskPercent} onChange={(e) => setRiskPercent(e.target.value)} /></Field>
+          <Field label="Ladder mancing: jumlah entry"><input className="input" type="number" value={ladderSteps} onChange={(e) => setLadderSteps(e.target.value)} /></Field>
+          <Field label="Ladder spacing (%)"><input className="input" type="number" step="0.1" value={ladderSpacing} onChange={(e) => setLadderSpacing(e.target.value)} /></Field>
+        </div>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button className="btn btn-primary" onClick={() => run(async () => { await calculateTrade(); setSuccess('Perhitungan trading diperbarui.'); })}>Hitung ulang</button>
+          <button className="btn" onClick={() => run(async () => {
+            if (Number(tpPrice) > 0) await api.saveAlert(selectedSymbol, tradeSide === 'short' ? 'below' : 'above', Number(tpPrice));
+            if (Number(slPrice) > 0) await api.saveAlert(selectedSymbol, tradeSide === 'short' ? 'above' : 'below', Number(slPrice));
+            setSuccess('Alert TP/SL lokal dibuat. Ini alert harga, bukan order exchange.'); await load();
+          })}>Buat alert TP/SL</button>
+        </div>
+        {tradePlan && <div className="mt-4 grid gap-3 md:grid-cols-4">
+          <Metric label="Quantity" value={`${formatNumber(tradePlan.quantity, 6)} ${selectedSymbol.replace('USDT', '')}`} />
+          <Metric label="Notional" value={formatUsd(tradePlan.notional_usdt)} />
+          <Metric label="PnL sekarang" value={`${formatUsd(tradePlan.pnl_current_usdt)} (${formatNumber(tradePlan.roi_current_percent)}%)`} />
+          <Metric label="Fee estimasi" value={formatUsd(tradePlan.fee_estimate_usdt)} />
+          <Metric label="PnL di TP" value={tradePlan.pnl_tp_usdt === null ? 'Isi TP' : `${formatUsd(tradePlan.pnl_tp_usdt)} (${formatNumber(tradePlan.roi_tp_percent)}%)`} />
+          <Metric label="PnL di SL" value={tradePlan.pnl_sl_usdt === null ? 'Isi SL' : `${formatUsd(tradePlan.pnl_sl_usdt)} (${formatNumber(tradePlan.roi_sl_percent)}%)`} />
+          <Metric label="Risk : Reward" value={tradePlan.risk_reward === null ? '—' : `1 : ${formatNumber(tradePlan.risk_reward, 2)}`} />
+          <Metric label="Break-even" value={formatUsd(tradePlan.break_even_price)} />
+          <Metric label="Likuidasi estimasi" value={tradePlan.liquidation_price === null ? 'Spot / tidak ada' : formatUsd(tradePlan.liquidation_price)} />
+          <Metric label="Saran qty by risk" value={positionSize ? `${formatNumber(positionSize.quantity, 6)} • margin ${formatUsd(positionSize.margin_required_usdt)}` : 'Isi SL'} />
+          <Metric label="Risiko USDT" value={positionSize ? formatUsd(positionSize.risk_usdt) : '—'} />
+          <Metric label="Avg entry ladder" value={ladder ? formatUsd(ladder.average_entry_price) : '—'} />
+        </div>}
+        {ladder && <div className="mt-4">
+          <SectionTitle title="Ladder Mancing / DCA" subtitle="Simulasi entry bertahap dengan margin dibagi rata. Long menurun, short menaik sesuai spacing." />
+          <div className="grid gap-2 md:grid-cols-3">{ladder.entries.map((entry, index) => <div key={index} className="glass-soft p-3 text-sm"><strong>Entry {index + 1}</strong><span className="muted block">{formatUsd(entry.price)} • margin {formatUsd(entry.margin_usdt)} • qty {formatNumber(entry.quantity, 6)}</span></div>)}</div>
         </div>}
       </Card>
 
