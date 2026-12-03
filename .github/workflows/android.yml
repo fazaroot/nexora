@@ -1,0 +1,76 @@
+name: NEXORA Android
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: stable
+          targets: aarch64-linux-android
+          cache: true
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;26.3.11579264"
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Rust core tests
+        run: cargo test -p nexora-core
+
+      - name: Frontend build
+        run: npm run build
+
+      - name: Build Android debug APK
+        run: |
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          export NDK_HOME="$ANDROID_HOME/ndk/26.3.11579264"
+          npm run tauri:android:build
+
+      - name: Inspect APK
+        run: |
+          APK=$(find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" | head -1)
+          test -n "$APK"
+          echo "APK=$APK"
+          ls -lh "$APK"
+          python3 - <<'PY'
+          import os, zipfile
+          apk = os.environ.get('APK')
+          if not apk:
+              import glob
+              apk = glob.glob('src-tauri/gen/android/app/build/outputs/apk/**/*.apk', recursive=True)[0]
+          with zipfile.ZipFile(apk) as z:
+              names = z.namelist()
+              assert 'AndroidManifest.xml' in names
+              assert any(name.endswith('.dex') for name in names)
+              print(f'APK entries: {len(names)}')
+          PY
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NEXORA-debug-apk
+          path: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error

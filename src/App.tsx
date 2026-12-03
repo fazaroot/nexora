@@ -1,0 +1,165 @@
+import { useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { Bell, Bitcoin, CalendarDays, CheckSquare, Clock3, Home, Info, Menu, NotebookPen, Server, Settings, Sparkles, Waves, Wrench, X } from 'lucide-react';
+import { api } from './lib/api';
+import type { PageId } from './lib/types';
+import { expandRecurring } from './lib/utils';
+import { Logo } from './components/Logo';
+import { Dashboard } from './pages/Dashboard';
+import { VpsPage } from './pages/Vps';
+import { CryptoPage } from './pages/Crypto';
+import { EarthquakePage } from './pages/Earthquake';
+import { CalendarPage, NotesPage, NotificationsPage, TasksPage, TimePage } from './pages/Productivity';
+import { UtilitiesPage } from './pages/Utilities';
+import { SettingsPage } from './pages/Settings';
+
+const navItems: { id: PageId; label: string; icon: typeof Home }[] = [
+  { id: 'dashboard', label: 'Dashboard', icon: Home },
+  { id: 'vps', label: 'Saku VPS', icon: Server },
+  { id: 'crypto', label: 'Crypto', icon: Bitcoin },
+  { id: 'gempa', label: 'Gempa', icon: Waves },
+  { id: 'time', label: 'Waktu', icon: Clock3 },
+  { id: 'calendar', label: 'Kalender', icon: CalendarDays },
+  { id: 'notes', label: 'Catatan', icon: NotebookPen },
+  { id: 'tasks', label: 'Tugas', icon: CheckSquare },
+  { id: 'notifications', label: 'Notifikasi', icon: Bell },
+  { id: 'utilities', label: 'Utilitas', icon: Wrench },
+  { id: 'settings', label: 'Settings', icon: Settings },
+  { id: 'about', label: 'About', icon: Info },
+];
+
+const titles: Record<PageId, string> = {
+  dashboard: 'Dashboard', vps: 'Saku VPS', crypto: 'Crypto Intelligence', gempa: 'Gempa BMKG', time: 'Waktu & Jam Dunia', calendar: 'Kalender', notes: 'Catatan', tasks: 'Tugas', notifications: 'Notifikasi', utilities: 'Utilitas', settings: 'Settings', about: 'About NEXORA',
+};
+
+export default function App() {
+  const [page, setPage] = useState<PageId>('dashboard');
+  const [settings, setSettings] = useState<Record<string, string>>({});
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
+  const [splash, setSplash] = useState(true);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [unread, setUnread] = useState(0);
+
+  useEffect(() => {
+    api.listSettings().then((entries) => setSettings(Object.fromEntries(entries))).catch(() => undefined).finally(() => setSettingsLoaded(true));
+    const timer = setTimeout(() => setSplash(false), 950);
+    return () => clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
+    const theme = settings.theme ?? 'dark';
+    const resolved = theme === 'system' ? (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : theme;
+    document.documentElement.dataset.theme = resolved;
+    document.documentElement.style.setProperty('--accent', settings.accent ?? '#FF7900');
+  }, [settings.theme, settings.accent]);
+
+  useEffect(() => {
+    const refreshUnread = () => api.listNotifications().then((items) => setUnread(items.filter((item) => !item.read).length)).catch(() => undefined);
+    refreshUnread();
+    const timer = setInterval(refreshUnread, 30000);
+    return () => clearInterval(timer);
+  }, [page]);
+
+  useEffect(() => {
+    const checkReminders = async () => {
+      try {
+        const [events, tasks] = await Promise.all([api.listEvents(), api.listTasks()]);
+        const now = Date.now();
+        if (settings.notify_calendar !== 'false') {
+          for (const event of events) {
+            for (const occurrence of expandRecurring(event.starts_at, event.recurrence, 12)) {
+              const reminderAt = occurrence.getTime() - event.reminder_minutes * 60000;
+              if (reminderAt <= now && occurrence.getTime() >= now - 3600000) {
+                await api.createNotification('calendar', `Reminder: ${event.title}`, `Mulai ${occurrence.toLocaleString('id-ID')}`, 'NEXORA Calendar', `${event.id}:${occurrence.toISOString()}`);
+              }
+            }
+          }
+        }
+        if (settings.notify_tasks !== 'false') {
+          for (const task of tasks.filter((item) => !item.completed && item.due_at)) {
+            const due = new Date(task.due_at!).getTime();
+            const reminderAt = due - task.reminder_minutes * 60000;
+            if (reminderAt <= now && due >= now - 3600000) await api.createNotification('task', `Tugas: ${task.title}`, `Tenggat ${new Date(due).toLocaleString('id-ID')}`, 'NEXORA Tasks', `${task.id}:${task.due_at}`);
+          }
+        }
+      } catch { /* reminders are best-effort while app is alive */ }
+    };
+    checkReminders();
+    const timer = setInterval(checkReminders, 60000);
+    return () => clearInterval(timer);
+  }, [settings.notify_calendar, settings.notify_tasks]);
+
+  const navigate = (next: PageId) => { setPage(next); setMenuOpen(false); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+  const showOnboarding = settingsLoaded && settings.onboarding_done !== 'true';
+  const primaryNav = useMemo(() => navItems.slice(0, 4), []);
+
+  if (splash) {
+    return <div className="grid min-h-screen place-items-center"><motion.div initial={{ opacity: 0, scale: .94 }} animate={{ opacity: 1, scale: 1 }} className="text-center"><Logo size={112} /><h1 className="mt-4 text-4xl font-black tracking-tight">NEXORA</h1><p className="muted mt-1">Your Personal Digital Command Center</p></motion.div></div>;
+  }
+
+  return (
+    <div className="min-h-screen">
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-72 border-r border-[var(--border)] bg-[rgba(8,11,18,.72)] p-4 backdrop-blur-xl lg:block">
+        <button className="flex items-center gap-3" onClick={() => navigate('dashboard')}><Logo size={48} /><span className="text-left"><strong className="block text-xl">NEXORA</strong><span className="muted text-xs">Personal Command Center</span></span></button>
+        <nav className="mt-6 space-y-1">{navItems.map((item) => <NavButton key={item.id} item={item} active={page === item.id} unread={item.id === 'notifications' ? unread : 0} onClick={() => navigate(item.id)} />)}</nav>
+      </aside>
+
+      <header className="safe-top sticky top-0 z-20 border-b border-[var(--border)] bg-[rgba(8,11,18,.72)] px-4 pb-3 backdrop-blur-xl lg:ml-72">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3">
+          <button className="flex items-center gap-3 lg:hidden" onClick={() => navigate('dashboard')}><Logo size={42} /><span className="text-left"><strong className="block">NEXORA</strong><span className="muted text-xs">{titles[page]}</span></span></button>
+          <div className="hidden lg:block"><h1 className="text-xl font-black">{titles[page]}</h1><p className="muted text-sm">Offline-first • provider data berlabel sumber dan waktu</p></div>
+          <div className="flex items-center gap-2">
+            <button className="btn relative !px-3" onClick={() => navigate('notifications')}><Bell size={18} />{unread > 0 && <span className="absolute -right-1 -top-1 grid h-5 min-w-5 place-items-center rounded-full bg-[var(--accent)] px-1 text-[10px] font-black text-black">{unread}</span>}</button>
+            <button className="btn !px-3 lg:hidden" onClick={() => setMenuOpen(true)}><Menu size={18} /></button>
+          </div>
+        </div>
+      </header>
+
+      <main className="safe-bottom mx-auto max-w-6xl px-4 py-4 lg:ml-72 lg:pb-8">
+        <AnimatePresence mode="wait">
+          <motion.div key={page} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: .18 }}>
+            {page === 'dashboard' && <Dashboard navigate={navigate} settings={settings} />}
+            {page === 'vps' && <VpsPage />}
+            {page === 'crypto' && <CryptoPage />}
+            {page === 'gempa' && <EarthquakePage />}
+            {page === 'time' && <TimePage />}
+            {page === 'calendar' && <CalendarPage />}
+            {page === 'notes' && <NotesPage />}
+            {page === 'tasks' && <TasksPage />}
+            {page === 'notifications' && <NotificationsPage />}
+            {page === 'utilities' && <UtilitiesPage />}
+            {(page === 'settings' || page === 'about') && <SettingsPage settings={settings} onSettingsChange={setSettings} onNavigateDashboard={() => navigate('dashboard')} />}
+          </motion.div>
+        </AnimatePresence>
+      </main>
+
+      <nav className="fixed inset-x-3 bottom-3 z-30 grid grid-cols-5 rounded-3xl border border-[var(--border)] bg-[rgba(13,17,27,.88)] p-2 shadow-2xl backdrop-blur-xl lg:hidden">
+        {primaryNav.map((item) => <BottomButton key={item.id} item={item} active={page === item.id} onClick={() => navigate(item.id)} />)}
+        <button className="flex flex-col items-center gap-1 rounded-2xl px-2 py-2 text-[11px] font-bold text-[var(--muted)]" onClick={() => setMenuOpen(true)}><Menu size={20} />Lainnya</button>
+      </nav>
+
+      <button className="btn btn-primary fixed bottom-24 right-4 z-30 !rounded-full !p-4 shadow-neon lg:bottom-6" onClick={() => setMenuOpen(true)} aria-label="Aksi cepat"><Sparkles size={20} /></button>
+
+      <AnimatePresence>
+        {menuOpen && <motion.div className="fixed inset-0 z-40 bg-black/55 p-4" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setMenuOpen(false)}>
+          <motion.div className="glass mx-auto mt-16 max-w-md p-4" initial={{ y: 18, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 12, opacity: 0 }} onClick={(event) => event.stopPropagation()}>
+            <div className="mb-3 flex items-center justify-between"><strong>Semua Modul</strong><button className="btn !px-2" onClick={() => setMenuOpen(false)}><X size={16} /></button></div>
+            <div className="grid grid-cols-2 gap-2">{navItems.map((item) => <NavButton key={item.id} item={item} active={page === item.id} unread={item.id === 'notifications' ? unread : 0} onClick={() => navigate(item.id)} />)}</div>
+          </motion.div>
+        </motion.div>}
+      </AnimatePresence>
+
+      {showOnboarding && <div className="fixed inset-0 z-50 grid place-items-center bg-black/65 p-4"><div className="glass max-w-lg p-6 text-center"><Logo size={88} /><h2 className="mt-4 text-3xl font-black">Selamat datang di NEXORA</h2><p className="muted mt-2">Satu command center untuk VPS, crypto, gempa BMKG, jadwal, catatan, tugas, dan utilitas. Data lokal bekerja offline; data provider selalu berlabel sumber dan waktu.</p><div className="mt-5 grid gap-2 text-left text-sm"><p className="glass-soft p-3">SSH memakai verifikasi host key dan vault terenkripsi untuk secret tersimpan.</p><p className="glass-soft p-3">Crypto hanya informasi pasar, bukan custody atau trading.</p><p className="glass-soft p-3">Gempa bersumber dari BMKG dan bukan jaminan peringatan dini.</p></div><button className="btn btn-primary mt-5 w-full" onClick={async () => { await api.setSetting('onboarding_done', 'true'); setSettings({ ...settings, onboarding_done: 'true' }); }}>Mulai</button></div></div>}
+    </div>
+  );
+}
+
+function NavButton({ item, active, unread, onClick }: { item: { id: PageId; label: string; icon: typeof Home }; active: boolean; unread: number; onClick: () => void }) {
+  const Icon = item.icon;
+  return <button className={`flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left font-bold ${active ? 'bg-[rgba(255,121,0,.16)] text-[var(--accent-3)]' : 'text-[var(--muted)] hover:bg-[var(--surface-2)]'}`} onClick={onClick}><Icon size={19} /><span className="flex-1">{item.label}</span>{unread > 0 && <span className="rounded-full bg-[var(--accent)] px-2 py-0.5 text-xs text-black">{unread}</span>}</button>;
+}
+
+function BottomButton({ item, active, onClick }: { item: { id: PageId; label: string; icon: typeof Home }; active: boolean; onClick: () => void }) {
+  const Icon = item.icon;
+  return <button className={`flex flex-col items-center gap-1 rounded-2xl px-2 py-2 text-[11px] font-bold ${active ? 'bg-[rgba(255,121,0,.16)] text-[var(--accent-3)]' : 'text-[var(--muted)]'}`} onClick={onClick}><Icon size={20} />{item.label}</button>;
+}

@@ -1,0 +1,516 @@
+use nexora_core::crypto::{self, IndicatorSet, Kline, MarketCapAsset, Ticker24h};
+use nexora_core::earthquake;
+use nexora_core::models::*;
+use nexora_core::ssh::{self, SshAuth, SshSession};
+use nexora_core::vps;
+use nexora_core::{NexoraError, Store};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::sync::Mutex;
+use tauri::{Manager, State};
+use tokio::sync::Mutex as AsyncMutex;
+
+struct AppState {
+    store: Mutex<Store>,
+    ssh_sessions: AsyncMutex<HashMap<String, SshSession>>,
+}
+
+type CmdResult<T> = Result<T, String>;
+
+fn err<T>(error: NexoraError) -> CmdResult<T> {
+    Err(error.to_string())
+}
+
+#[derive(Debug, Deserialize)]
+struct AuthInput {
+    password: Option<String>,
+    private_key: Option<String>,
+    key_passphrase: Option<String>,
+    use_saved_secret: Option<bool>,
+    trust_host_key: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct CryptoOverview {
+    tickers: Vec<Ticker24h>,
+    global: Option<crypto::GlobalMarket>,
+    market_caps: Vec<MarketCapAsset>,
+    errors: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct EarthquakeRefresh {
+    records: Vec<EarthquakeRecord>,
+    inserted: usize,
+    errors: Vec<String>,
+    notifications_created: usize,
+}
+
+#[derive(Debug, Serialize)]
+struct SshOpenResult {
+    session_id: String,
+    host_fingerprint: String,
+}
+
+fn resolve_auth(store: &Store, server: &VpsServer, input: AuthInput) -> Result<SshAuth, String> {
+    let mut auth = SshAuth { password: input.password, private_key: input.private_key, key_passphrase: input.key_passphrase };
+    if input.use_saved_secret.unwrap_or(false) {
+        if auth.password.is_none() {
+            auth.password = store.get_vps_secret(&server.id, "password").map_err(|e| e.to_string())?;
+        }
+        if auth.private_key.is_none() {
+            auth.private_key = store.get_vps_secret(&server.id, "private_key").map_err(|e| e.to_string())?;
+        }
+        if auth.key_passphrase.is_none() {
+            auth.key_passphrase = store.get_vps_secret(&server.id, "key_passphrase").map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(auth)
+}
+
+fn expected_fingerprint(store: &mut Store, server_id: &str, trust_host_key: Option<String>) -> Result<Option<String>, String> {
+    if let Some(fingerprint) = trust_host_key {
+        store.trust_host_key(server_id, &fingerprint).map_err(|e| e.to_string())?;
+    }
+    store.known_host_fingerprint(server_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn app_info(state: State<AppState>) -> CmdResult<AppInfo> {
+    Ok(state.store.lock().map_err(|e| e.to_string())?.app_info())
+}
+
+#[tauri::command]
+fn storage_info(state: State<AppState>) -> CmdResult<StorageInfo> {
+    state.store.lock().map_err(|e| e.to_string())?.storage_info().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_settings(state: State<AppState>) -> CmdResult<Vec<(String, String)>> {
+    state.store.lock().map_err(|e| e.to_string())?.list_settings().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_setting(state: State<AppState>, key: String, value: String) -> CmdResult<()> {
+    state.store.lock().map_err(|e| e.to_string())?.set_setting(&key, &value).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn dashboard_layout(state: State<AppState>) -> CmdResult<Vec<DashboardWidget>> {
+    state.store.lock().map_err(|e| e.to_string())?.dashboard_layout().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_dashboard_layout(state: State<AppState>, widgets: Vec<DashboardWidget>) -> CmdResult<()> {
+    state.store.lock().map_err(|e| e.to_string())?.save_dashboard_layout(&widgets).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_vps_servers(state: State<AppState>) -> CmdResult<Vec<VpsServer>> {
+    state.store.lock().map_err(|e| e.to_string())?.list_vps_servers().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_vps_server(state: State<AppState>, input: VpsServerInput) -> CmdResult<VpsServer> {
+    state.store.lock().map_err(|e| e.to_string())?.save_vps_server(input).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_vps_server(state: State<AppState>, server_id: String) -> CmdResult<()> {
+    state.store.lock().map_err(|e| e.to_string())?.delete_vps_server(&server_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn vps_connection_history(state: State<AppState>, server_id: String) -> CmdResult<Vec<ConnectionHistory>> {
+    state.store.lock().map_err(|e| e.to_string())?.connection_history(&server_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn vault_status(state: State<AppState>) -> CmdResult<serde_json::Value> {
+    state.store.lock().map_err(|e| e.to_string())?.vault_status().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn vault_setup(state: State<AppState>, passphrase: String) -> CmdResult<()> {
+    state.store.lock().map_err(|e| e.to_string())?.vault_setup(&passphrase).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn vault_unlock(state: State<AppState>, passphrase: String) -> CmdResult<()> {
+    state.store.lock().map_err(|e| e.to_string())?.vault_unlock(&passphrase).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn vault_lock(state: State<AppState>) -> CmdResult<()> {
+    state.store.lock().map_err(|e| e.to_string())?.vault_lock();
+    Ok(())
+}
+
+#[tauri::command]
+fn save_vps_secret(state: State<AppState>, server_id: String, kind: String, secret: String) -> CmdResult<()> {
+    state.store.lock().map_err(|e| e.to_string())?.save_vps_secret(&server_id, &kind, &secret).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_vps_secret(state: State<AppState>, server_id: String, kind: String) -> CmdResult<()> {
+    state.store.lock().map_err(|e| e.to_string())?.delete_vps_secret(&server_id, &kind).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn vps_test_connection(state: State<'_, AppState>, server_id: String, auth: AuthInput) -> CmdResult<ssh::SshTestResult> {
+    let (server, resolved_auth, expected) = {
+        let mut store = state.store.lock().map_err(|e| e.to_string())?;
+        let server = store.get_vps_server(&server_id).map_err(|e| e.to_string())?;
+        let expected = expected_fingerprint(&mut store, &server_id, auth.trust_host_key.clone())?;
+        let resolved_auth = resolve_auth(&store, &server, auth)?;
+        (server, resolved_auth, expected)
+    };
+    match ssh::test_connection(&server, &resolved_auth, expected).await {
+        Ok(result) => {
+            if let Ok(mut store) = state.store.lock() {
+                let _ = store.record_connection(&server_id, "online", &result.message, Some(&result.host_fingerprint));
+            }
+            Ok(result)
+        }
+        Err(error) => {
+            if let Ok(mut store) = state.store.lock() {
+                let _ = store.record_connection(&server_id, "error", &error.to_string(), None);
+            }
+            err(error)
+        }
+    }
+}
+
+#[tauri::command]
+async fn vps_metrics(state: State<'_, AppState>, server_id: String, auth: AuthInput) -> CmdResult<vps::VpsMetrics> {
+    let (server, resolved_auth, expected) = {
+        let mut store = state.store.lock().map_err(|e| e.to_string())?;
+        let server = store.get_vps_server(&server_id).map_err(|e| e.to_string())?;
+        let expected = expected_fingerprint(&mut store, &server_id, auth.trust_host_key.clone())?;
+        let resolved_auth = resolve_auth(&store, &server, auth)?;
+        (server, resolved_auth, expected)
+    };
+    let output = ssh::exec(&server, &resolved_auth, expected, vps::metrics_command()).await.map_err(|e| e.to_string())?;
+    if let Ok(mut store) = state.store.lock() {
+        let _ = store.record_connection(&server_id, "online", "Metrics fetched", Some(&output.host_fingerprint));
+    }
+    Ok(vps::parse_metrics(&output.stdout))
+}
+
+#[tauri::command]
+async fn vps_tool(state: State<'_, AppState>, server_id: String, tool: String, auth: AuthInput) -> CmdResult<ssh::ExecOutput> {
+    let (server, resolved_auth, expected) = {
+        let mut store = state.store.lock().map_err(|e| e.to_string())?;
+        let server = store.get_vps_server(&server_id).map_err(|e| e.to_string())?;
+        let expected = expected_fingerprint(&mut store, &server_id, auth.trust_host_key.clone())?;
+        let resolved_auth = resolve_auth(&store, &server, auth)?;
+        (server, resolved_auth, expected)
+    };
+    let command = vps::tool_command(&tool, server.backup_path.as_deref()).ok_or_else(|| "Tool unavailable or backup path is not configured".to_string())?;
+    ssh::exec(&server, &resolved_auth, expected, &command).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn ssh_open_session(state: State<'_, AppState>, server_id: String, auth: AuthInput) -> CmdResult<SshOpenResult> {
+    let (server, resolved_auth, expected) = {
+        let mut store = state.store.lock().map_err(|e| e.to_string())?;
+        let server = store.get_vps_server(&server_id).map_err(|e| e.to_string())?;
+        let expected = expected_fingerprint(&mut store, &server_id, auth.trust_host_key.clone())?;
+        let resolved_auth = resolve_auth(&store, &server, auth)?;
+        (server, resolved_auth, expected)
+    };
+    let session = SshSession::open(&server, &resolved_auth, expected).await.map_err(|e| e.to_string())?;
+    let session_id = uuid_like();
+    let host_fingerprint = session.host_fingerprint.clone();
+    state.ssh_sessions.lock().await.insert(session_id.clone(), session);
+    if let Ok(mut store) = state.store.lock() {
+        let _ = store.record_connection(&server_id, "online", "SSH terminal opened", Some(&host_fingerprint));
+    }
+    Ok(SshOpenResult { session_id, host_fingerprint })
+}
+
+fn uuid_like() -> String {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    format!("ssh-{nanos:x}")
+}
+
+#[tauri::command]
+async fn ssh_send_input(state: State<'_, AppState>, session_id: String, input: String, confirmed_destructive: bool) -> CmdResult<()> {
+    if input.contains('\n') || input.contains('\r') {
+        let risk = vps::classify_command(&input);
+        if risk.destructive && !confirmed_destructive {
+            return Err(format!("Destructive command requires confirmation: {}", risk.reason.unwrap_or_else(|| "risky command".to_string())));
+        }
+    }
+    let mut sessions = state.ssh_sessions.lock().await;
+    let session = sessions.get_mut(&session_id).ok_or_else(|| "SSH session not found".to_string())?;
+    session.send_input(&input).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn ssh_poll_output(state: State<'_, AppState>, session_id: String) -> CmdResult<String> {
+    let mut sessions = state.ssh_sessions.lock().await;
+    let session = sessions.get_mut(&session_id).ok_or_else(|| "SSH session not found".to_string())?;
+    session.poll_output().await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn ssh_close_session(state: State<'_, AppState>, session_id: String) -> CmdResult<()> {
+    if let Some(session) = state.ssh_sessions.lock().await.remove(&session_id) {
+        session.close().await;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn classify_command(command: String) -> vps::CommandRisk {
+    vps::classify_command(&command)
+}
+
+#[tauri::command]
+fn list_watchlist(state: State<AppState>) -> CmdResult<Vec<CryptoWatchlistItem>> {
+    state.store.lock().map_err(|e| e.to_string())?.list_watchlist().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn add_watchlist(state: State<AppState>, symbol: String, group_name: String) -> CmdResult<CryptoWatchlistItem> {
+    state.store.lock().map_err(|e| e.to_string())?.add_watchlist(&symbol, &group_name).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn update_watchlist(state: State<AppState>, item_id: String, pinned: bool, group_name: String, position: i64) -> CmdResult<()> {
+    state.store.lock().map_err(|e| e.to_string())?.update_watchlist(&item_id, pinned, &group_name, position).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_watchlist(state: State<AppState>, item_id: String) -> CmdResult<()> {
+    state.store.lock().map_err(|e| e.to_string())?.delete_watchlist(&item_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_alerts(state: State<AppState>) -> CmdResult<Vec<CryptoAlert>> {
+    state.store.lock().map_err(|e| e.to_string())?.list_alerts().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_alert(state: State<AppState>, symbol: String, kind: String, threshold: f64) -> CmdResult<CryptoAlert> {
+    state.store.lock().map_err(|e| e.to_string())?.save_alert(&symbol, &kind, threshold).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_alert(state: State<AppState>, alert_id: String) -> CmdResult<()> {
+    state.store.lock().map_err(|e| e.to_string())?.delete_alert(&alert_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn crypto_overview(state: State<'_, AppState>) -> CmdResult<CryptoOverview> {
+    let symbols = {
+        let store = state.store.lock().map_err(|e| e.to_string())?;
+        let mut symbols: Vec<String> = store.list_watchlist().map_err(|e| e.to_string())?.into_iter().map(|item| item.symbol).collect();
+        for symbol in ["BTCUSDT", "ETHUSDT", "SOLUSDT"] {
+            if !symbols.contains(&symbol.to_string()) { symbols.push(symbol.to_string()); }
+        }
+        symbols
+    };
+    let mut tickers = Vec::new();
+    let mut errors = Vec::new();
+    for symbol in symbols.iter().take(12) {
+        match crypto::fetch_ticker(symbol).await {
+            Ok(ticker) => {
+                if let Ok(mut store) = state.store.lock() {
+                    let _ = store.cache_put(&format!("ticker:{symbol}"), "binance", &serde_json::to_string(&ticker).unwrap_or_default());
+                }
+                tickers.push(ticker);
+            }
+            Err(error) => {
+                errors.push(format!("{symbol}: {error}"));
+                if let Ok(store) = state.store.lock() {
+                    if let Ok(Some(cache)) = store.cache_get(&format!("ticker:{symbol}")) {
+                        if let Ok(mut ticker) = serde_json::from_str::<Ticker24h>(&cache.payload) {
+                            ticker.source = format!("Cached Binance data from {}", cache.fetched_at);
+                            tickers.push(ticker);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let global = match crypto::fetch_global_market().await { Ok(value) => Some(value), Err(error) => { errors.push(format!("CoinGecko global: {error}")); None } };
+    let market_caps = match crypto::fetch_market_caps().await { Ok(value) => value, Err(error) => { errors.push(format!("CoinGecko markets: {error}")); Vec::new() } };
+    evaluate_alerts(&state, &tickers);
+    Ok(CryptoOverview { tickers, global, market_caps, errors })
+}
+
+fn evaluate_alerts(state: &State<AppState>, tickers: &[Ticker24h]) {
+    if let Ok(mut store) = state.store.lock() {
+        if let Ok(alerts) = store.list_alerts() {
+            for alert in alerts.into_iter().filter(|alert| alert.enabled) {
+                if let Some(ticker) = tickers.iter().find(|ticker| ticker.symbol == alert.symbol) {
+                    if crypto::alert_triggered(&alert.kind, alert.threshold, ticker) {
+                        let _ = store.mark_alert_triggered(&alert.id);
+                        let _ = store.create_notification("crypto", &format!("Alert {}", alert.symbol), &format!("{} price {} ({:.2}%)", alert.symbol, ticker.price, ticker.change_percent_24h), "Binance", Some(&format!("{}:{}:{}", alert.id, ticker.fetched_at, alert.threshold)));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[tauri::command]
+async fn crypto_ticker(symbol: String) -> CmdResult<Ticker24h> {
+    crypto::fetch_ticker(&symbol).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn crypto_klines(symbol: String, interval: String, limit: u32) -> CmdResult<Vec<Kline>> {
+    crypto::fetch_klines(&symbol, &interval, limit).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn crypto_indicators(klines: Vec<Kline>) -> IndicatorSet {
+    crypto::indicators(&klines)
+}
+
+#[tauri::command]
+async fn earthquake_refresh(state: State<'_, AppState>) -> CmdResult<EarthquakeRefresh> {
+    let (records, raw, errors) = earthquake::fetch_all_bmkg().await.map_err(|e| e.to_string())?;
+    let (inserted, notifications_created, stored) = {
+        let mut store = state.store.lock().map_err(|e| e.to_string())?;
+        let inserted = store.upsert_earthquakes(&records, &raw).map_err(|e| e.to_string())?;
+        let mut created = 0usize;
+        for record in &records {
+            let title = format!("Gempa M{} {}", record.magnitude.map(|v| v.to_string()).unwrap_or_else(|| "?".to_string()), record.location);
+            let body = format!("{} • Kedalaman {} km • Sumber: BMKG", record.occurred_at, record.depth_km.map(|v| v.to_string()).unwrap_or_else(|| "?".to_string()));
+            if store.create_notification("earthquake", &title, &body, "BMKG", Some(&record.event_key)).map_err(|e| e.to_string())?.is_some() { created += 1; }
+        }
+        let stored = store.list_earthquakes(None, None).map_err(|e| e.to_string())?;
+        (inserted, created, stored)
+    };
+    Ok(EarthquakeRefresh { records: stored, inserted, errors, notifications_created })
+}
+
+#[tauri::command]
+fn list_earthquakes(state: State<AppState>, query: Option<String>, min_magnitude: Option<f64>) -> CmdResult<Vec<EarthquakeRecord>> {
+    state.store.lock().map_err(|e| e.to_string())?.list_earthquakes(query.as_deref(), min_magnitude).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn earthquake_distance(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
+    earthquake::distance_km(lat1, lon1, lat2, lon2)
+}
+
+#[tauri::command]
+async fn weather_fetch(adm4: String) -> CmdResult<nexora_core::weather::WeatherSummary> {
+    nexora_core::weather::fetch_bmkg_weather(&adm4).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_world_clocks(state: State<AppState>) -> CmdResult<Vec<WorldClock>> {
+    state.store.lock().map_err(|e| e.to_string())?.list_world_clocks().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_world_clock(state: State<AppState>, label: String, timezone: String) -> CmdResult<WorldClock> {
+    state.store.lock().map_err(|e| e.to_string())?.save_world_clock(&label, &timezone).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_world_clock(state: State<AppState>, clock_id: String) -> CmdResult<()> {
+    state.store.lock().map_err(|e| e.to_string())?.delete_world_clock(&clock_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn convert_time(timestamp_seconds: i64, timezone: String) -> CmdResult<nexora_core::timeutil::ConvertedTime> {
+    nexora_core::timeutil::convert_time(timestamp_seconds, &timezone).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_events(state: State<AppState>) -> CmdResult<Vec<CalendarEvent>> {
+    state.store.lock().map_err(|e| e.to_string())?.list_events().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_event(state: State<AppState>, input: CalendarEventInput) -> CmdResult<CalendarEvent> {
+    state.store.lock().map_err(|e| e.to_string())?.save_event(input).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_event(state: State<AppState>, event_id: String) -> CmdResult<()> {
+    state.store.lock().map_err(|e| e.to_string())?.delete_event(&event_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_notes(state: State<AppState>, query: Option<String>, include_archived: bool) -> CmdResult<Vec<Note>> {
+    state.store.lock().map_err(|e| e.to_string())?.list_notes(query.as_deref(), include_archived).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_note(state: State<AppState>, input: NoteInput) -> CmdResult<Note> {
+    state.store.lock().map_err(|e| e.to_string())?.save_note(input).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_note(state: State<AppState>, note_id: String) -> CmdResult<()> {
+    state.store.lock().map_err(|e| e.to_string())?.delete_note(&note_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_tasks(state: State<AppState>) -> CmdResult<Vec<TaskItem>> {
+    state.store.lock().map_err(|e| e.to_string())?.list_tasks().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_task(state: State<AppState>, input: TaskInput) -> CmdResult<TaskItem> {
+    state.store.lock().map_err(|e| e.to_string())?.save_task(input).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_task(state: State<AppState>, task_id: String) -> CmdResult<()> {
+    state.store.lock().map_err(|e| e.to_string())?.delete_task(&task_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_notifications(state: State<AppState>) -> CmdResult<Vec<NotificationItem>> {
+    state.store.lock().map_err(|e| e.to_string())?.list_notifications().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_notification(state: State<AppState>, category: String, title: String, body: String, source: String, external_id: Option<String>) -> CmdResult<Option<NotificationItem>> {
+    state.store.lock().map_err(|e| e.to_string())?.create_notification(&category, &title, &body, &source, external_id.as_deref()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn mark_notification_read(state: State<AppState>, notification_id: String, read: bool) -> CmdResult<()> {
+    state.store.lock().map_err(|e| e.to_string())?.mark_notification_read(&notification_id, read).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn clear_notifications(state: State<AppState>, only_read: bool) -> CmdResult<()> {
+    state.store.lock().map_err(|e| e.to_string())?.clear_notifications(only_read).map_err(|e| e.to_string())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
+        .setup(|app| {
+            let data_dir = app.path().app_data_dir().map_err(|err| err.to_string())?;
+            std::fs::create_dir_all(&data_dir).map_err(|err| err.to_string())?;
+            let store = Store::open(data_dir.join("nexora.sqlite3")).map_err(|err| err.to_string())?;
+            app.manage(AppState { store: Mutex::new(store), ssh_sessions: AsyncMutex::new(HashMap::new()) });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            app_info, storage_info, list_settings, set_setting, dashboard_layout, save_dashboard_layout,
+            list_vps_servers, save_vps_server, delete_vps_server, vps_connection_history, vault_status, vault_setup, vault_unlock, vault_lock, save_vps_secret, delete_vps_secret,
+            vps_test_connection, vps_metrics, vps_tool, ssh_open_session, ssh_send_input, ssh_poll_output, ssh_close_session, classify_command,
+            list_watchlist, add_watchlist, update_watchlist, delete_watchlist, list_alerts, save_alert, delete_alert, crypto_overview, crypto_ticker, crypto_klines, crypto_indicators,
+            earthquake_refresh, list_earthquakes, earthquake_distance, weather_fetch,
+            list_world_clocks, save_world_clock, delete_world_clock, convert_time,
+            list_events, save_event, delete_event, list_notes, save_note, delete_note, list_tasks, save_task, delete_task,
+            list_notifications, create_notification, mark_notification_read, clear_notifications
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running NEXORA");
+}

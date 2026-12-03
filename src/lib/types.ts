@@ -1,0 +1,32 @@
+export type PageId = 'dashboard' | 'vps' | 'crypto' | 'gempa' | 'time' | 'calendar' | 'notes' | 'tasks' | 'notifications' | 'utilities' | 'settings' | 'about';
+
+export interface AppInfo { name: string; version: string; tagline: string }
+export interface DashboardWidget { widget_id: string; visible: boolean; position: number; size: string }
+export interface VpsServer { id: string; name: string; host: string; port: number; username: string; auth_method: string; os: string; description: string; backup_path: string | null; status: string; last_connection_at: string | null; host_fingerprint: string | null; has_saved_secret: boolean; created_at: string; updated_at: string }
+export interface VpsServerInput { id?: string | null; name: string; host: string; port: number; username: string; auth_method: string; os: string; description: string; backup_path: string | null }
+export interface ConnectionHistory { id: string; server_id: string; status: string; message: string; host_fingerprint: string | null; created_at: string }
+export interface AuthInput { password?: string | null; private_key?: string | null; key_passphrase?: string | null; use_saved_secret?: boolean; trust_host_key?: string | null }
+export interface SshTestResult { connected: boolean; host_fingerprint: string; message: string }
+export interface ExecOutput { stdout: string; stderr: string; exit_status: number | null; host_fingerprint: string }
+export interface VpsMetrics { cpu_percent: number | null; ram_used_mb: number | null; ram_total_mb: number | null; disk_used_percent: number | null; disk_available: string | null; uptime_seconds: number | null; load_average: string | null; os: string | null; network_rx_bytes: number | null; network_tx_bytes: number | null; services_preview: string | null; raw_sections: [string, string][] }
+export interface CryptoWatchlistItem { id: string; symbol: string; base_asset: string; quote_asset: string; group_name: string; pinned: boolean; position: number }
+export interface CryptoAlert { id: string; symbol: string; kind: string; threshold: number; enabled: boolean; last_triggered_at: string | null }
+export interface Ticker24h { symbol: string; price: number; change_percent_24h: number; high_24h: number; low_24h: number; volume_24h: number; quote_volume_24h: number; source: string; fetched_at: string }
+export interface Kline { open_time: number; open: number; high: number; low: number; close: number; volume: number; close_time: number }
+export interface GlobalMarket { total_market_cap_usd: number | null; total_volume_usd: number | null; market_cap_change_24h_percent: number | null; btc_dominance_percent: number | null; source: string; fetched_at: string }
+export interface MarketCapAsset { id: string; symbol: string; name: string; price_usd: number | null; market_cap_usd: number | null; volume_24h_usd: number | null; change_percent_24h: number | null; source: string; fetched_at: string }
+export interface CryptoOverview { tickers: Ticker24h[]; global: GlobalMarket | null; market_caps: MarketCapAsset[]; errors: string[] }
+export interface IndicatorSet { sma_20: number | null; ema_20: number | null; rsi_14: number | null; macd: number | null; macd_signal: number | null; bollinger_upper: number | null; bollinger_middle: number | null; bollinger_lower: number | null; atr_14: number | null; calculated: boolean }
+export interface EarthquakeRecord { id: string; source: string; event_key: string; occurred_at: string; magnitude: number | null; depth_km: number | null; latitude: number | null; longitude: number | null; location: string; coordinates: string; potential: string | null; felt: string | null; shakemap: string | null; fetched_at: string }
+export interface EarthquakeRefresh { records: EarthquakeRecord[]; inserted: number; errors: string[]; notifications_created: number }
+export interface WeatherSummary { location: string; description: string; temperature_c: number | null; humidity_percent: number | null; wind_kmh: number | null; source: string; fetched_at: string }
+export interface WorldClock { id: string; label: string; timezone: string; position: number }
+export interface CalendarEvent { id: string; title: string; description: string; category: string; color: string; starts_at: string; ends_at: string; recurrence: string; reminder_minutes: number; created_at: string; updated_at: string }
+export interface CalendarEventInput { id?: string | null; title: string; description: string; category: string; color: string; starts_at: string; ends_at: string; recurrence: string; reminder_minutes: number }
+export interface Note { id: string; title: string; body: string; folder: string; tags: string[]; pinned: boolean; archived: boolean; created_at: string; updated_at: string }
+export interface NoteInput { id?: string | null; title: string; body: string; folder: string; tags: string[]; pinned: boolean; archived: boolean }
+export interface TaskItem { id: string; title: string; description: string; category: string; priority: string; due_at: string | null; completed: boolean; reminder_minutes: number; created_at: string; updated_at: string }
+export interface TaskInput { id?: string | null; title: string; description: string; category: string; priority: string; due_at: string | null; completed: boolean; reminder_minutes: number }
+export interface NotificationItem { id: string; category: string; title: string; body: string; source: string; external_id: string | null; read: boolean; created_at: string }
+export interface StorageInfo { database_path: string; database_bytes: number; integrity: string; counts: [string, number][] }
+export interface VaultStatus { configured: boolean; unlocked: boolean }

@@ -1,0 +1,35 @@
+# NEXORA
+
+Your Personal Digital Command Center.
+
+NEXORA is an Android-first personal productivity and information dashboard built with Rust, React, TypeScript, SQLite, and Tauri 2. It combines Saku VPS SSH management, crypto market information, BMKG earthquake monitoring, clocks, scheduling, notes, tasks, notifications, and personal utilities in one extensible application.
+
+## Status
+
+This repository is being built incrementally. The Rust core and React frontend are implemented as real modules; provider-backed data is fetched from documented public endpoints and cached with stale-data indicators. Device-only behavior such as Android background alarms, Keystore wrapping, and POCO M6 lifecycle behavior must be verified on a real device before it is claimed as proven.
+
+## Development
+
+```bash
+npm install
+npm run build
+cargo test -p nexora-core
+npm run tauri android init
+npm run tauri:android:build
+```
+
+Android builds require JDK 17, Android SDK/NDK, and Rust Android targets. GitHub Actions prepares those tools in CI.
+
+## Data sources
+
+- Crypto prices and OHLCV: Binance public market-data mirror (`data-api.binance.vision`) with rate-limit and stale-cache handling.
+- Crypto market-cap context: CoinGecko public API when reachable; failures are shown as unavailable instead of fabricated values.
+- Earthquakes: BMKG open-data JSON feeds (`autogempa.json`, `gempaterkini.json`, `gempadirasakan.json`). BMKG is credited in the app. Notifications are for newly published information, not guaranteed advance warnings.
+- Weather: BMKG public forecast API when the user configures an `adm4` region code.
+
+## Security notes
+
+- SSH host-key verification is enabled by default. Unknown host keys require explicit user confirmation; changed keys are blocked.
+- VPS passwords and SSH private keys are never stored in plaintext SQLite columns. Saved secrets are encrypted with a passphrase-derived vault key.
+- Crypto features are informational only. NEXORA does not custody assets or place trades.
+- No API secrets are hardcoded.

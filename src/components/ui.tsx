@@ -1,0 +1,50 @@
+import type { ReactNode } from 'react';
+import { AlertTriangle, CheckCircle2, Info, Loader2 } from 'lucide-react';
+
+export function Card({ children, className = '' }: { children: ReactNode; className?: string }) {
+  return <section className={`glass p-4 ${className}`}>{children}</section>;
+}
+
+export function SectionTitle({ title, subtitle, action }: { title: string; subtitle?: string; action?: ReactNode }) {
+  return (
+    <div className="mb-3 flex items-start justify-between gap-3">
+      <div>
+        <h2 className="text-base font-extrabold tracking-tight">{title}</h2>
+        {subtitle && <p className="muted mt-0.5 text-sm">{subtitle}</p>}
+      </div>
+      {action}
+    </div>
+  );
+}
+
+export function EmptyState({ title, body, action }: { title: string; body: string; action?: ReactNode }) {
+  return (
+    <div className="glass-soft p-5 text-center">
+      <div className="mx-auto mb-3 grid h-11 w-11 place-items-center rounded-full bg-[rgba(255,121,0,.14)] text-[var(--accent-3)]"><Info size={20} /></div>
+      <p className="font-bold">{title}</p>
+      <p className="muted mx-auto mt-1 max-w-md text-sm">{body}</p>
+      {action && <div className="mt-4 flex justify-center">{action}</div>}
+    </div>
+  );
+}
+
+export function StatusPill({ tone, children }: { tone: 'success' | 'warning' | 'error' | 'info' | 'muted'; children: ReactNode }) {
+  const color = tone === 'success' ? 'var(--success)' : tone === 'warning' ? 'var(--warning)' : tone === 'error' ? 'var(--error)' : tone === 'info' ? 'var(--info)' : 'var(--muted)';
+  return <span className="chip" style={{ color, borderColor: color }}><span className="h-2 w-2 rounded-full" style={{ background: color }} />{children}</span>;
+}
+
+export function Loading({ label = 'Memuat' }: { label?: string }) {
+  return <div className="muted flex items-center gap-2 text-sm"><Loader2 className="animate-spin" size={16} />{label}…</div>;
+}
+
+export function ErrorBox({ message }: { message: string }) {
+  return <div className="flex gap-2 rounded-2xl border border-[rgba(255,92,112,.35)] bg-[rgba(255,92,112,.10)] p-3 text-sm text-[#FFD7DC]"><AlertTriangle size={18} className="mt-0.5 shrink-0" /><span>{message}</span></div>;
+}
+
+export function SuccessBox({ message }: { message: string }) {
+  return <div className="flex gap-2 rounded-2xl border border-[rgba(54,211,153,.35)] bg-[rgba(54,211,153,.10)] p-3 text-sm text-[#D8FFE8]"><CheckCircle2 size={18} className="mt-0.5 shrink-0" /><span>{message}</span></div>;
+}
+
+export function Field({ label, children }: { label: string; children: ReactNode }) {
+  return <label className="block"><span className="muted mb-1.5 block text-xs font-bold uppercase tracking-wide">{label}</span>{children}</label>;
+}

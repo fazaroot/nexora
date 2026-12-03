@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="NEXORA monochrome logo">
+  <circle cx="256" cy="256" r="158" fill="none" stroke="currentColor" stroke-width="22"/>
+  <path d="M116 322c70 54 210 54 280 0" fill="none" stroke="currentColor" stroke-width="18" stroke-linecap="round"/>
+  <circle cx="256" cy="256" r="52" fill="currentColor"/>
+  <circle cx="386" cy="190" r="24" fill="currentColor"/>
+  <circle cx="126" cy="322" r="20" fill="currentColor"/>
+  <path d="M256 256L386 190M256 256L126 322" stroke="currentColor" stroke-width="14" stroke-linecap="round"/>
+</svg>

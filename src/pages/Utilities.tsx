@@ -1,0 +1,163 @@
+import { useMemo, useRef, useState } from 'react';
+import QRCode from 'qrcode';
+import jsQR from 'jsqr';
+import { Card, ErrorBox, Field, SectionTitle, SuccessBox } from '../components/ui';
+import { bytesLabel } from '../lib/utils';
+
+type ToolId = 'converter' | 'calculator' | 'password' | 'json' | 'base64' | 'timestamp' | 'text' | 'network' | 'qr' | 'file';
+
+const tools: { id: ToolId; label: string }[] = [
+  { id: 'converter', label: 'Unit Converter' }, { id: 'calculator', label: 'Calculator' }, { id: 'password', label: 'Password Generator' }, { id: 'json', label: 'JSON Formatter' }, { id: 'base64', label: 'Base64' }, { id: 'timestamp', label: 'Timestamp' }, { id: 'text', label: 'Text Tools' }, { id: 'network', label: 'Network Info' }, { id: 'qr', label: 'QR Tools' }, { id: 'file', label: 'File Info' },
+];
+
+export function UtilitiesPage() {
+  const [tool, setTool] = useState<ToolId>('converter');
+  return (
+    <div className="space-y-4">
+      <Card>
+        <SectionTitle title="Personal Utilities" subtitle="Setiap utilitas independen dan berjalan lokal di perangkat." />
+        <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-none">{tools.map((item) => <button key={item.id} className={`btn whitespace-nowrap ${tool === item.id ? 'btn-primary' : ''}`} onClick={() => setTool(item.id)}>{item.label}</button>)}</div>
+      </Card>
+      {tool === 'converter' && <Converter />}
+      {tool === 'calculator' && <Calculator />}
+      {tool === 'password' && <PasswordGenerator />}
+      {tool === 'json' && <JsonFormatter />}
+      {tool === 'base64' && <Base64Tool />}
+      {tool === 'timestamp' && <TimestampTool />}
+      {tool === 'text' && <TextTools />}
+      {tool === 'network' && <NetworkInfo />}
+      {tool === 'qr' && <QrTools />}
+      {tool === 'file' && <FileInfo />}
+    </div>
+  );
+}
+
+function Converter() {
+  const [kind, setKind] = useState<'length' | 'mass' | 'temperature' | 'data'>('length');
+  const [value, setValue] = useState('1');
+  const [from, setFrom] = useState('km');
+  const [to, setTo] = useState('mi');
+  const units = { length: ['m', 'km', 'mi', 'ft', 'in'], mass: ['g', 'kg', 'lb', 'oz'], temperature: ['C', 'F', 'K'], data: ['B', 'KB', 'MB', 'GB', 'TB'] }[kind];
+  const result = useMemo(() => {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return 'Input tidak valid';
+    if (kind === 'temperature') {
+      const celsius = from === 'C' ? n : from === 'F' ? (n - 32) * 5 / 9 : n - 273.15;
+      const converted = to === 'C' ? celsius : to === 'F' ? celsius * 9 / 5 + 32 : celsius + 273.15;
+      return `${converted.toFixed(4)} ${to}`;
+    }
+    const factors: Record<string, number> = { m: 1, km: 1000, mi: 1609.344, ft: 0.3048, in: 0.0254, g: 1, kg: 1000, lb: 453.59237, oz: 28.349523125, B: 1, KB: 1024, MB: 1024 ** 2, GB: 1024 ** 3, TB: 1024 ** 4 };
+    return `${(n * factors[from] / factors[to]).toPrecision(8)} ${to}`;
+  }, [kind, value, from, to]);
+  return <Card><SectionTitle title="Unit Converter" /><div className="grid gap-3 md:grid-cols-4"><Field label="Jenis"><select className="input" value={kind} onChange={(e) => { const next = e.target.value as typeof kind; setKind(next); const nextUnits = { length: ['km', 'mi'], mass: ['kg', 'lb'], temperature: ['C', 'F'], data: ['MB', 'GB'] }[next]; setFrom(nextUnits[0]); setTo(nextUnits[1]); }}><option value="length">Panjang</option><option value="mass">Massa</option><option value="temperature">Suhu</option><option value="data">Data</option></select></Field><Field label="Nilai"><input className="input" value={value} onChange={(e) => setValue(e.target.value)} /></Field><Field label="Dari"><select className="input" value={from} onChange={(e) => setFrom(e.target.value)}>{units.map((unit) => <option key={unit}>{unit}</option>)}</select></Field><Field label="Ke"><select className="input" value={to} onChange={(e) => setTo(e.target.value)}>{units.map((unit) => <option key={unit}>{unit}</option>)}</select></Field></div><p className="glass-soft mt-4 p-4 text-2xl font-black">{result}</p></Card>;
+}
+
+function evaluateExpression(input: string): number {
+  const tokens = input.match(/\d+(?:\.\d+)?|[+\-*/()]/g);
+  if (!tokens || tokens.join('') !== input.replace(/\s/g, '')) throw new Error('Ekspresi hanya boleh berisi angka dan + - * / ( )');
+  let index = 0;
+  const peek = () => tokens[index];
+  const consume = (expected?: string) => { if (expected && tokens[index] !== expected) throw new Error(`Diharapkan ${expected}`); return tokens[index++]; };
+  const parseFactor = (): number => {
+    if (peek() === '(') { consume('('); const value = parseExpression(); consume(')'); return value; }
+    if (peek() === '-') { consume('-'); return -parseFactor(); }
+    const value = Number(consume());
+    if (!Number.isFinite(value)) throw new Error('Angka tidak valid');
+    return value;
+  };
+  const parseTerm = (): number => { let value = parseFactor(); while (peek() === '*' || peek() === '/') { const op = consume(); const right = parseFactor(); value = op === '*' ? value * right : value / right; } return value; };
+  const parseExpression = (): number => { let value = parseTerm(); while (peek() === '+' || peek() === '-') { const op = consume(); const right = parseTerm(); value = op === '+' ? value + right : value - right; } return value; };
+  const result = parseExpression();
+  if (index !== tokens.length) throw new Error('Ekspresi tidak lengkap');
+  return result;
+}
+
+function Calculator() {
+  const [expression, setExpression] = useState('12 * (3 + 4)');
+  const [result, setResult] = useState('');
+  const [error, setError] = useState('');
+  return <Card><SectionTitle title="Calculator" subtitle="Parser lokal aman tanpa eval." />{error && <ErrorBox message={error} />}<Field label="Ekspresi"><input className="input font-mono" value={expression} onChange={(e) => setExpression(e.target.value)} /></Field><button className="btn btn-primary mt-3" onClick={() => { try { setResult(String(evaluateExpression(expression))); setError(''); } catch (err) { setError(String(err)); } }}>Hitung</button>{result && <p className="glass-soft mt-4 p-4 text-3xl font-black">{result}</p>}</Card>;
+}
+
+function PasswordGenerator() {
+  const [length, setLength] = useState(20);
+  const [symbols, setSymbols] = useState(true);
+  const [password, setPassword] = useState('');
+  const generate = () => {
+    const alphabet = `abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789${symbols ? '!@#$%^&*()-_=+[]{};:,.?' : ''}`;
+    const bytes = new Uint32Array(length);
+    crypto.getRandomValues(bytes);
+    setPassword(Array.from(bytes, (byte) => alphabet[byte % alphabet.length]).join(''));
+  };
+  return <Card><SectionTitle title="Password Generator" subtitle="Menggunakan crypto.getRandomValues di perangkat." /><div className="grid gap-3 md:grid-cols-3"><Field label="Panjang"><input className="input" type="number" min={8} max={128} value={length} onChange={(e) => setLength(Number(e.target.value))} /></Field><label className="muted flex items-end gap-2 pb-3"><input type="checkbox" checked={symbols} onChange={(e) => setSymbols(e.target.checked)} /> Simbol</label><div className="flex items-end"><button className="btn btn-primary" onClick={generate}>Generate</button></div></div>{password && <div className="glass-soft mt-4 p-4"><code className="break-all">{password}</code><button className="btn mt-3" onClick={() => navigator.clipboard?.writeText(password)}>Copy</button></div>}</Card>;
+}
+
+function JsonFormatter() {
+  const [input, setInput] = useState('{"nexora":true}');
+  const [output, setOutput] = useState('');
+  const [error, setError] = useState('');
+  return <Card><SectionTitle title="JSON Formatter" />{error && <ErrorBox message={error} />}<div className="grid gap-4 lg:grid-cols-2"><Field label="Input"><textarea className="input min-h-64 font-mono text-xs" value={input} onChange={(e) => setInput(e.target.value)} /></Field><Field label="Output"><textarea className="input min-h-64 font-mono text-xs" value={output} readOnly /></Field></div><div className="mt-3 flex gap-2"><button className="btn btn-primary" onClick={() => { try { setOutput(JSON.stringify(JSON.parse(input), null, 2)); setError(''); } catch (err) { setError(String(err)); } }}>Format</button><button className="btn" onClick={() => { try { setOutput(JSON.stringify(JSON.parse(input))); setError(''); } catch (err) { setError(String(err)); } }}>Minify</button></div></Card>;
+}
+
+function Base64Tool() {
+  const [input, setInput] = useState('NEXORA');
+  const [output, setOutput] = useState('');
+  const [error, setError] = useState('');
+  const encode = () => { try { const bytes = new TextEncoder().encode(input); setOutput(btoa(String.fromCharCode(...bytes))); setError(''); } catch (err) { setError(String(err)); } };
+  const decode = () => { try { const binary = atob(input); const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0)); setOutput(new TextDecoder().decode(bytes)); setError(''); } catch (err) { setError(String(err)); } };
+  return <Card><SectionTitle title="Base64 Encoder / Decoder" />{error && <ErrorBox message={error} />}<Field label="Input"><textarea className="input min-h-32" value={input} onChange={(e) => setInput(e.target.value)} /></Field><div className="mt-3 flex gap-2"><button className="btn btn-primary" onClick={encode}>Encode</button><button className="btn" onClick={decode}>Decode</button></div>{output && <pre className="glass-soft mt-4 whitespace-pre-wrap break-all p-4">{output}</pre>}</Card>;
+}
+
+function TimestampTool() {
+  const [seconds, setSeconds] = useState(String(Math.floor(Date.now() / 1000)));
+  const date = new Date(Number(seconds) * 1000);
+  return <Card><SectionTitle title="Unix Timestamp Converter" /><Field label="Unix seconds"><input className="input" value={seconds} onChange={(e) => setSeconds(e.target.value)} /></Field><div className="glass-soft mt-4 p-4"><p><strong>Lokal:</strong> {Number.isNaN(date.getTime()) ? 'Tidak valid' : date.toLocaleString('id-ID')}</p><p><strong>UTC:</strong> {Number.isNaN(date.getTime()) ? 'Tidak valid' : date.toISOString()}</p><button className="btn mt-3" onClick={() => setSeconds(String(Math.floor(Date.now() / 1000)))}>Gunakan sekarang</button></div></Card>;
+}
+
+function TextTools() {
+  const [text, setText] = useState('');
+  const stats = useMemo(() => ({ chars: text.length, words: text.trim() ? text.trim().split(/\s+/).length : 0, lines: text ? text.split('\n').length : 0 }), [text]);
+  return <Card><SectionTitle title="Text Tools" /><Field label="Teks"><textarea className="input min-h-48" value={text} onChange={(e) => setText(e.target.value)} /></Field><div className="mt-3 flex flex-wrap gap-2"><button className="btn" onClick={() => setText(text.toUpperCase())}>UPPERCASE</button><button className="btn" onClick={() => setText(text.toLowerCase())}>lowercase</button><button className="btn" onClick={() => setText(text.trim().replace(/\s+/g, ' '))}>Rapikan spasi</button><button className="btn" onClick={() => setText(text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''))}>Slug</button></div><p className="muted mt-4">{stats.chars} karakter • {stats.words} kata • {stats.lines} baris</p></Card>;
+}
+
+function NetworkInfo() {
+  const connection = (navigator as any).connection;
+  return <Card><SectionTitle title="Network Information" subtitle="Info dari browser/WebView perangkat; tidak ada request eksternal." /><div className="grid gap-3 md:grid-cols-2"><Metric label="Online" value={navigator.onLine ? 'Ya' : 'Tidak'} /><Metric label="Effective type" value={connection?.effectiveType ?? 'Tidak tersedia'} /><Metric label="Downlink" value={connection?.downlink ? `${connection.downlink} Mbps` : 'Tidak tersedia'} /><Metric label="RTT" value={connection?.rtt ? `${connection.rtt} ms` : 'Tidak tersedia'} /><Metric label="Timezone" value={Intl.DateTimeFormat().resolvedOptions().timeZone} /><Metric label="Bahasa" value={navigator.language} /></div><p className="muted mt-4 break-all text-sm">User agent: {navigator.userAgent}</p></Card>;
+}
+
+function QrTools() {
+  const [text, setText] = useState('https://example.com');
+  const [dataUrl, setDataUrl] = useState('');
+  const [decoded, setDecoded] = useState('');
+  const [error, setError] = useState('');
+  const fileRef = useRef<HTMLInputElement>(null);
+  const generate = async () => { try { setDataUrl(await QRCode.toDataURL(text, { width: 320, margin: 2, color: { dark: '#080B12', light: '#F5F7FA' } })); setError(''); } catch (err) { setError(String(err)); } };
+  const decodeFile = async (file: File) => {
+    const bitmap = await createImageBitmap(file);
+    const canvas = document.createElement('canvas');
+    canvas.width = bitmap.width; canvas.height = bitmap.height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas tidak tersedia');
+    ctx.drawImage(bitmap, 0, 0);
+    const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const result = jsQR(image.data, image.width, image.height);
+    setDecoded(result?.data ?? 'QR tidak ditemukan pada gambar.');
+  };
+  return <Card><SectionTitle title="QR Generator & Reader" subtitle="Reader memakai gambar yang dipilih pengguna; kamera langsung bergantung izin WebView." />{error && <ErrorBox message={error} />}<div className="grid gap-4 lg:grid-cols-2"><div><Field label="Isi QR"><textarea className="input min-h-28" value={text} onChange={(e) => setText(e.target.value)} /></Field><button className="btn btn-primary mt-3" onClick={generate}>Generate QR</button>{dataUrl && <img className="mt-4 h-56 w-56 rounded-2xl bg-white p-2" src={dataUrl} alt="QR code" />}</div><div><Field label="Baca QR dari gambar"><input ref={fileRef} className="input" type="file" accept="image/*" onChange={(e) => { const file = e.target.files?.[0]; if (file) decodeFile(file).catch((err) => setError(String(err))); }} /></Field>{decoded && <p className="glass-soft mt-4 break-all p-4">{decoded}</p>}</div></div></Card>;
+}
+
+function FileInfo() {
+  const [info, setInfo] = useState<{ name: string; size: number; type: string; modified: string; sha256: string } | null>(null);
+  const [error, setError] = useState('');
+  const inspect = async (file: File) => {
+    const buffer = await file.arrayBuffer();
+    const digest = await crypto.subtle.digest('SHA-256', buffer);
+    const sha256 = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+    setInfo({ name: file.name, size: file.size, type: file.type || 'Tidak diketahui', modified: new Date(file.lastModified).toLocaleString('id-ID'), sha256 });
+  };
+  return <Card><SectionTitle title="File Information Viewer" subtitle="Hash dihitung lokal dengan WebCrypto." />{error && <ErrorBox message={error} />}<Field label="Pilih file"><input className="input" type="file" onChange={(e) => { const file = e.target.files?.[0]; if (file) inspect(file).catch((err) => setError(String(err))); }} /></Field>{info && <div className="mt-4 grid gap-3 md:grid-cols-2"><Metric label="Nama" value={info.name} /><Metric label="Ukuran" value={bytesLabel(info.size)} /><Metric label="Tipe" value={info.type} /><Metric label="Modified" value={info.modified} /><div className="glass-soft p-3 md:col-span-2"><p className="faint text-xs font-bold uppercase">SHA-256</p><code className="break-all text-xs">{info.sha256}</code></div></div>}</Card>;
+}
+
+function Metric({ label, value }: { label: string; value: string }) {
+  return <div className="glass-soft p-3"><p className="faint text-xs font-bold uppercase">{label}</p><p className="mt-1 break-words font-extrabold">{value}</p></div>;
+}
