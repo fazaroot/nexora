@@ -24,4 +24,10 @@
 ## Known hardening gaps
 
 - Android Keystore wrapping for the vault key requires a native Android plugin and POCO M6 verification.
+
+## Local phone mode
+
+- The HP Ini panel reads OS/RAM/storage data from Android-visible sources such as build properties, `/proc`, and `statvfs`.
+- Directory operations are limited to app-owned roots; shared storage is read-only in NEXORA because Android scoped storage may restrict access.
+- Local CLI commands run in the app sandbox with a timeout and destructive-command confirmation. This is not root access and cannot read other apps' private data.
 - Exact reminder alarms while the app is killed depend on Android/HyperOS background policy and require device testing.

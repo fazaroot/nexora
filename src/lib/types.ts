@@ -30,3 +30,9 @@ export interface TaskInput { id?: string | null; title: string; description: str
 export interface NotificationItem { id: string; category: string; title: string; body: string; source: string; external_id: string | null; read: boolean; created_at: string }
 export interface StorageInfo { database_path: string; database_bytes: number; integrity: string; counts: [string, number][] }
 export interface VaultStatus { configured: boolean; unlocked: boolean }
+export interface LocalStorageVolume { label: string; path: string; total_bytes: number | null; available_bytes: number | null; used_percent: number | null }
+export interface LocalDeviceInfo { os_name: string; os_version: string | null; sdk_version: string | null; manufacturer: string | null; brand: string | null; model: string | null; build_id: string | null; kernel: string | null; arch: string; cpu_model: string | null; cpu_cores: number | null; ram_total_bytes: number | null; ram_available_bytes: number | null; uptime_seconds: number | null; battery_percent: number | null; battery_status: string | null; storage: LocalStorageVolume[] }
+export interface LocalRoot { label: string; path: string; writable: boolean }
+export interface LocalFileEntry { name: string; path: string; is_dir: boolean; size_bytes: number | null; modified_at: string | null; extension: string | null }
+export interface LocalDirectory { root_path: string; path: string; parent_path: string | null; entries: LocalFileEntry[] }
+export interface LocalCommandOutput { command: string; cwd: string; stdout: string; stderr: string; exit_status: number | null; timed_out: boolean }

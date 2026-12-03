@@ -80,7 +80,7 @@ impl Store {
         AppInfo {
             name: "NEXORA".to_string(),
             version: env!("CARGO_PKG_VERSION").to_string(),
-            tagline: "Your Personal Digital Command Center".to_string(),
+            tagline: "Faza X Maulana • Your Personal Digital Command Center".to_string(),
         }
     }
 

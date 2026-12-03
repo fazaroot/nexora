@@ -2,7 +2,7 @@
 
 ## Automated checks
 
-- `cargo test -p nexora-core`: database migrations, CRUD, provider parsers, indicators, BMKG dedupe, vault encryption, SSH risk classification, and VPS metric parsers.
+- `cargo test -p nexora-core`: database migrations, CRUD, provider parsers, indicators, BMKG dedupe, vault encryption, SSH risk classification, VPS metric parsers, and local device parsers/directory guards.
 - `npm run build`: TypeScript and Vite production build.
 - GitHub Actions: Rust tests, frontend build, Tauri Android debug APK build, APK zip inspection.
 

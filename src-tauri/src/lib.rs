@@ -1,13 +1,16 @@
 use nexora_core::crypto::{self, IndicatorSet, Kline, MarketCapAsset, Ticker24h};
 use nexora_core::earthquake;
+use nexora_core::local_device::{self, LocalCommandOutput, LocalDeviceInfo, LocalDirectory, LocalRoot};
 use nexora_core::models::*;
 use nexora_core::ssh::{self, SshAuth, SshSession};
 use nexora_core::vps;
 use nexora_core::{NexoraError, Store};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Mutex;
-use tauri::{Manager, State};
+use std::time::Duration;
+use tauri::{AppHandle, Manager, State};
 use tokio::sync::Mutex as AsyncMutex;
 
 struct AppState {
@@ -50,6 +53,37 @@ struct EarthquakeRefresh {
 struct SshOpenResult {
     session_id: String,
     host_fingerprint: String,
+}
+
+fn local_roots(app: &AppHandle) -> Vec<LocalRoot> {
+    let mut roots = Vec::new();
+    if let Ok(path) = app.path().app_data_dir() {
+        let _ = std::fs::create_dir_all(&path);
+        roots.push(LocalRoot { label: "Data aplikasi".to_string(), path: path.to_string_lossy().to_string(), writable: true });
+    }
+    if let Ok(path) = app.path().app_cache_dir() {
+        let _ = std::fs::create_dir_all(&path);
+        roots.push(LocalRoot { label: "Cache aplikasi".to_string(), path: path.to_string_lossy().to_string(), writable: true });
+    }
+    let external_app = PathBuf::from("/storage/emulated/0/Android/data/com.fazax.nexora/files");
+    if external_app.exists() || std::fs::create_dir_all(&external_app).is_ok() {
+        roots.push(LocalRoot { label: "File eksternal aplikasi".to_string(), path: external_app.to_string_lossy().to_string(), writable: true });
+    }
+    let shared = PathBuf::from("/storage/emulated/0");
+    if shared.exists() {
+        roots.push(LocalRoot { label: "Penyimpanan bersama (terbatas Android)".to_string(), path: shared.to_string_lossy().to_string(), writable: false });
+    }
+    roots
+}
+
+fn find_local_root(app: &AppHandle, root_path: &str) -> Result<(PathBuf, bool), String> {
+    for root in local_roots(app) {
+        let candidate = PathBuf::from(&root.path);
+        let requested = PathBuf::from(root_path);
+        let same = candidate == requested || candidate.canonicalize().ok() == requested.canonicalize().ok();
+        if same { return Ok((candidate, root.writable)); }
+    }
+    Err("Root lokal tidak dikenal".to_string())
 }
 
 fn resolve_auth(store: &Store, server: &VpsServer, input: AuthInput) -> Result<SshAuth, String> {
@@ -266,6 +300,64 @@ async fn ssh_close_session(state: State<'_, AppState>, session_id: String) -> Cm
 #[tauri::command]
 fn classify_command(command: String) -> vps::CommandRisk {
     vps::classify_command(&command)
+}
+
+#[tauri::command]
+fn local_device_info(app: AppHandle) -> CmdResult<LocalDeviceInfo> {
+    let mut storage_paths = Vec::new();
+    if let Ok(path) = app.path().app_data_dir() { storage_paths.push(("Data internal aplikasi".to_string(), path)); }
+    let shared = PathBuf::from("/storage/emulated/0");
+    if shared.exists() { storage_paths.push(("Penyimpanan bersama".to_string(), shared)); }
+    storage_paths.push(("Sistem /data".to_string(), PathBuf::from("/data")));
+    Ok(local_device::local_device_info(&storage_paths))
+}
+
+#[tauri::command]
+fn local_roots_command(app: AppHandle) -> CmdResult<Vec<LocalRoot>> {
+    Ok(local_roots(&app))
+}
+
+#[tauri::command]
+fn local_list_directory(app: AppHandle, root_path: String, path: String) -> CmdResult<LocalDirectory> {
+    let (root, _) = find_local_root(&app, &root_path)?;
+    local_device::list_directory(&root, &PathBuf::from(path)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn local_create_directory(app: AppHandle, root_path: String, path: String, name: String) -> CmdResult<LocalDirectory> {
+    let (root, writable) = find_local_root(&app, &root_path)?;
+    if !writable { return Err("Root ini read-only di NEXORA karena batasan penyimpanan Android".to_string()); }
+    local_device::create_directory(&root, &PathBuf::from(path), &name).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn local_rename_entry(app: AppHandle, root_path: String, path: String, new_name: String) -> CmdResult<LocalDirectory> {
+    let (root, writable) = find_local_root(&app, &root_path)?;
+    if !writable { return Err("Root ini read-only di NEXORA karena batasan penyimpanan Android".to_string()); }
+    local_device::rename_entry(&root, &PathBuf::from(path), &new_name).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn local_delete_entry(app: AppHandle, root_path: String, path: String) -> CmdResult<LocalDirectory> {
+    let (root, writable) = find_local_root(&app, &root_path)?;
+    if !writable { return Err("Root ini read-only di NEXORA karena batasan penyimpanan Android".to_string()); }
+    local_device::delete_entry(&root, &PathBuf::from(path)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn local_read_text(app: AppHandle, root_path: String, path: String) -> CmdResult<String> {
+    let (root, _) = find_local_root(&app, &root_path)?;
+    local_device::read_text_preview(&root, &PathBuf::from(path), 256 * 1024).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn local_run_command(app: AppHandle, root_path: String, cwd: String, command: String, confirmed_destructive: bool) -> CmdResult<LocalCommandOutput> {
+    let risk = vps::classify_command(&command);
+    if risk.destructive && !confirmed_destructive {
+        return Err(format!("Perintah destruktif membutuhkan konfirmasi: {}", risk.reason.unwrap_or_else(|| "destructive".to_string())));
+    }
+    let (root, _) = find_local_root(&app, &root_path)?;
+    local_device::run_local_command(&root, &PathBuf::from(cwd), &command, Duration::from_secs(15)).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -505,6 +597,7 @@ pub fn run() {
             app_info, storage_info, list_settings, set_setting, dashboard_layout, save_dashboard_layout,
             list_vps_servers, save_vps_server, delete_vps_server, vps_connection_history, vault_status, vault_setup, vault_unlock, vault_lock, save_vps_secret, delete_vps_secret,
             vps_test_connection, vps_metrics, vps_tool, ssh_open_session, ssh_send_input, ssh_poll_output, ssh_close_session, classify_command,
+            local_device_info, local_roots_command, local_list_directory, local_create_directory, local_rename_entry, local_delete_entry, local_read_text, local_run_command,
             list_watchlist, add_watchlist, update_watchlist, delete_watchlist, list_alerts, save_alert, delete_alert, crypto_overview, crypto_ticker, crypto_klines, crypto_indicators,
             earthquake_refresh, list_earthquakes, earthquake_distance, weather_fetch,
             list_world_clocks, save_world_clock, delete_world_clock, convert_time,

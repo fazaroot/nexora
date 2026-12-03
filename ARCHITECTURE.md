@@ -18,7 +18,7 @@ The frontend calls Tauri commands through `src/lib/api.ts`. In a browser preview
 
 ## Module boundaries
 
-- Saku VPS: profile CRUD, host-key records, connection history, SSH exec for read-only monitoring/tools, interactive SSH sessions, and destructive-command confirmation.
+- Saku VPS: profile CRUD, host-key records, connection history, SSH exec for read-only monitoring/tools, interactive SSH sessions, destructive-command confirmation, and an HP Ini local panel for device info, guarded directory browsing, and sandbox CLI commands.
 - Crypto Intelligence: provider adapters, watchlists, alerts, OHLCV charts, calculated indicators, and cache/stale reporting. No custody and no trading.
 - Gempa: BMKG feed parsing, local earthquake records, search/filter, detail, coordinate map plot, shakemap link/image when BMKG provides it, and deduped notifications.
 - Time, Calendar, Notes, Tasks: local SQLite modules with offline CRUD.

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { Clipboard, KeyRound, Play, Plus, RefreshCw, Save, Server, ShieldCheck, TerminalSquare, Trash2, X } from 'lucide-react';
+import { ChevronLeft, Clipboard, File, Folder, FolderPlus, HardDrive, KeyRound, Pencil, Play, Plus, RefreshCw, Save, Server, ShieldCheck, Smartphone, TerminalSquare, Trash2, X } from 'lucide-react';
 import { api } from '../lib/api';
-import type { AuthInput, ConnectionHistory, ExecOutput, VaultStatus, VpsMetrics, VpsServer, VpsServerInput } from '../lib/types';
+import type { AuthInput, ConnectionHistory, ExecOutput, LocalCommandOutput, LocalDeviceInfo, LocalDirectory, LocalFileEntry, LocalRoot, VaultStatus, VpsMetrics, VpsServer, VpsServerInput } from '../lib/types';
 import { bytesLabel, formatDateTime, formatNumber, uptimeLabel } from '../lib/utils';
 import { Card, EmptyState, ErrorBox, Field, Loading, SectionTitle, StatusPill, SuccessBox } from '../components/ui';
 
@@ -151,6 +151,8 @@ export function VpsPage() {
         {!servers.length && <EmptyState title="Belum ada server" body="Tambahkan VPS untuk mulai monitoring dan terminal SSH." />}
       </Card>
 
+      <LocalDevicePanel />
+
       {(editing || selected) && <Card>
         <SectionTitle title={editing ? 'Profil Server' : selected?.name ?? 'Profil Server'} subtitle="Password/private key hanya dipakai untuk koneksi atau disimpan terenkripsi di vault." action={selected && !editing ? <button className="btn" onClick={() => setEditing(true)}>Edit</button> : undefined} />
         <div className="grid gap-3 md:grid-cols-2">
@@ -246,6 +248,110 @@ export function VpsPage() {
         <div className="space-y-2">{history.map((item) => <div key={item.id} className="glass-soft flex items-center justify-between p-3"><span><strong>{item.status}</strong><span className="muted block text-sm">{item.message}</span></span><span className="faint text-xs">{formatDateTime(item.created_at)}</span></div>)}{!history.length && <p className="muted text-sm">Belum ada riwayat.</p>}</div>
       </Card>}
     </div>
+  );
+}
+
+function LocalDevicePanel() {
+  const [open, setOpen] = useState(false);
+  const [info, setInfo] = useState<LocalDeviceInfo | null>(null);
+  const [roots, setRoots] = useState<LocalRoot[]>([]);
+  const [rootPath, setRootPath] = useState('');
+  const [directory, setDirectory] = useState<LocalDirectory | null>(null);
+  const [preview, setPreview] = useState<{ name: string; text: string } | null>(null);
+  const [newFolder, setNewFolder] = useState('');
+  const [command, setCommand] = useState('pwd; ls -la');
+  const [output, setOutput] = useState<LocalCommandOutput | null>(null);
+  const [pendingDestructive, setPendingDestructive] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+
+  const activeRoot = roots.find((root) => root.path === rootPath);
+  const loadDirectory = async (root: string, path: string) => {
+    const next = await api.localListDirectory(root, path);
+    setDirectory(next); setPreview(null);
+  };
+  const load = async () => {
+    setBusy(true); setError(''); setSuccess('');
+    try {
+      const [deviceInfo, rootList] = await Promise.all([api.localDeviceInfo(), api.localRoots()]);
+      setInfo(deviceInfo); setRoots(rootList);
+      const first = rootList[0];
+      if (first) { setRootPath(first.path); await loadDirectory(first.path, first.path); }
+    } catch (err) { setError(String(err)); } finally { setBusy(false); }
+  };
+  useEffect(() => { if (open && !info) load(); }, [open]);
+
+  const runLocal = async (fn: () => Promise<void>) => {
+    setBusy(true); setError(''); setSuccess('');
+    try { await fn(); } catch (err) { setError(String(err)); } finally { setBusy(false); }
+  };
+  const chooseRoot = (root: LocalRoot) => runLocal(async () => { setRootPath(root.path); await loadDirectory(root.path, root.path); });
+  const openEntry = (entry: LocalFileEntry) => runLocal(async () => {
+    if (entry.is_dir) await loadDirectory(rootPath, entry.path);
+    else setPreview({ name: entry.name, text: await api.localReadText(rootPath, entry.path) });
+  });
+  const createFolder = () => directory && runLocal(async () => {
+    const next = await api.localCreateDirectory(rootPath, directory.path, newFolder);
+    setDirectory(next); setNewFolder(''); setSuccess('Folder dibuat di perangkat ini.');
+  });
+  const renameEntry = (entry: LocalFileEntry) => runLocal(async () => {
+    const name = window.prompt('Nama baru', entry.name);
+    if (!name) return;
+    setDirectory(await api.localRenameEntry(rootPath, entry.path, name)); setSuccess('Nama berhasil diubah.');
+  });
+  const deleteEntry = (entry: LocalFileEntry) => runLocal(async () => {
+    if (!window.confirm(`Hapus ${entry.is_dir ? 'folder' : 'file'} ${entry.name} dari perangkat ini?`)) return;
+    setDirectory(await api.localDeleteEntry(rootPath, entry.path)); setPreview(null); setSuccess('Item dihapus dari perangkat ini.');
+  });
+  const runCommand = async (line = command, confirmed = false) => {
+    if (!directory) return;
+    const risk = await api.classifyCommand(line);
+    if (risk.destructive && !confirmed) { setPendingDestructive(line); return; }
+    await runLocal(async () => {
+      setOutput(await api.localRunCommand(rootPath, directory.path, line, confirmed));
+      setPendingDestructive(null);
+    });
+  };
+
+  return (
+    <Card>
+      <SectionTitle title="HP Ini" subtitle="Pakai perangkat ini sebagai target lokal: info OS/RAM/storage, directory, dan CLI sandbox aplikasi. Bukan root; folder sistem privat Android tetap dibatasi OS." action={<button className="btn btn-primary" onClick={() => setOpen(!open)}><Smartphone size={16} /> {open ? 'Tutup' : 'Pakai HP ini'}</button>} />
+      {open && <div className="space-y-4">
+        {error && <ErrorBox message={error} />}
+        {success && <SuccessBox message={success} />}
+        {busy && <Loading label="Membaca perangkat lokal" />}
+        <div className="flex flex-wrap gap-2"><button className="btn" onClick={load}><RefreshCw size={16} /> Refresh info</button>{info && <StatusPill tone="success">{info.model ?? info.os_name}</StatusPill>}</div>
+        {info && <div className="grid gap-3 md:grid-cols-4">
+          <Metric label="OS" value={`${info.os_name}${info.os_version ? ` ${info.os_version}` : ''}`} />
+          <Metric label="Perangkat" value={[info.manufacturer, info.brand, info.model].filter(Boolean).join(' ') || 'Tidak tersedia'} />
+          <Metric label="CPU" value={`${info.cpu_model ?? 'Tidak tersedia'}${info.cpu_cores ? ` • ${info.cpu_cores} core` : ''}`} />
+          <Metric label="RAM" value={`${bytesLabel(info.ram_available_bytes)} bebas / ${bytesLabel(info.ram_total_bytes)}`} />
+          <Metric label="Uptime" value={uptimeLabel(info.uptime_seconds)} />
+          <Metric label="Baterai" value={info.battery_percent === null ? 'Tidak tersedia' : `${info.battery_percent}% ${info.battery_status ?? ''}`} />
+          <Metric label="Kernel" value={info.kernel ?? 'Tidak tersedia'} />
+          <Metric label="Build" value={info.build_id ?? info.sdk_version ?? 'Tidak tersedia'} />
+        </div>}
+        {info && <div className="grid gap-3 md:grid-cols-3">{info.storage.map((volume) => <div key={`${volume.label}-${volume.path}`} className="glass-soft p-3"><p className="flex items-center gap-2 font-bold"><HardDrive size={16} /> {volume.label}</p><p className="muted mt-1 break-all text-xs">{volume.path}</p><div className="mt-3 h-2 overflow-hidden rounded-full bg-black/30"><div className="h-full rounded-full bg-[var(--accent)]" style={{ width: `${volume.used_percent ?? 0}%` }} /></div><p className="muted mt-2 text-sm">{bytesLabel(volume.available_bytes)} bebas dari {bytesLabel(volume.total_bytes)}{volume.used_percent !== null ? ` • ${formatNumber(volume.used_percent, 0)}% terpakai` : ''}</p></div>)}</div>}
+        <div>
+          <SectionTitle title="Directory Lokal" subtitle="Jelajahi folder yang diizinkan Android untuk aplikasi ini. Penyimpanan bersama bisa terbatas oleh scoped storage." />
+          <div className="flex flex-wrap gap-2">{roots.map((root) => <button key={root.path} className={`btn ${root.path === rootPath ? 'btn-primary' : ''}`} onClick={() => chooseRoot(root)}>{root.label}{root.writable ? '' : ' • read-only'}</button>)}</div>
+          {directory && <div className="mt-3">
+            <div className="flex flex-wrap items-center gap-2"><button className="btn" disabled={!directory.parent_path} onClick={() => directory.parent_path && runLocal(async () => loadDirectory(rootPath, directory.parent_path!))}><ChevronLeft size={16} /> Naik</button><code className="glass-soft break-all px-3 py-2 text-xs">{directory.path}</code></div>
+            {activeRoot?.writable && <div className="mt-3 flex gap-2"><input className="input" value={newFolder} onChange={(e) => setNewFolder(e.target.value)} placeholder="Nama folder baru" /><button className="btn" onClick={createFolder}><FolderPlus size={16} /> Folder</button></div>}
+            <div className="mt-3 space-y-2">{directory.entries.map((entry) => <div key={entry.path} className="glass-soft flex items-center gap-3 p-3"><button className="flex min-w-0 flex-1 items-center gap-3 text-left" onClick={() => openEntry(entry)}>{entry.is_dir ? <Folder className="accent shrink-0" size={20} /> : <File className="muted shrink-0" size={20} />}<span className="min-w-0"><strong className="block truncate">{entry.name}</strong><span className="muted block text-xs">{entry.is_dir ? 'Folder' : bytesLabel(entry.size_bytes)} • {formatDateTime(entry.modified_at)}</span></span></button>{activeRoot?.writable && <><button className="btn !px-2" onClick={() => renameEntry(entry)} aria-label="Rename"><Pencil size={15} /></button><button className="btn btn-danger !px-2" onClick={() => deleteEntry(entry)} aria-label="Hapus"><Trash2 size={15} /></button></>}</div>)}{!directory.entries.length && <p className="muted text-sm">Folder kosong.</p>}</div>
+            {preview && <div className="mt-3"><p className="font-bold">Preview: {preview.name}</p><pre className="terminal mt-2 max-h-72 overflow-auto p-3 text-xs">{preview.text}</pre></div>}
+          </div>}
+        </div>
+        <div>
+          <SectionTitle title="CLI Lokal" subtitle="Perintah berjalan di shell sandbox aplikasi pada folder aktif, timeout 15 detik. Perintah destruktif meminta konfirmasi." />
+          <div className="flex flex-wrap gap-2">{['pwd; ls -la', 'id; uname -a', 'df -h', 'cat /proc/meminfo | head -20', 'getprop ro.product.model'].map((item) => <button key={item} className="btn" onClick={() => { setCommand(item); runCommand(item).catch((err) => setError(String(err))); }}>{item}</button>)}</div>
+          {pendingDestructive && <div className="mt-3 rounded-2xl border border-[rgba(255,189,74,.4)] bg-[rgba(255,189,74,.10)] p-3"><p className="font-bold">Perintah destruktif terdeteksi</p><code className="mt-1 block break-all text-sm">{pendingDestructive}</code><div className="mt-3 flex gap-2"><button className="btn btn-danger" onClick={() => runCommand(pendingDestructive, true)}>Jalankan tetap</button><button className="btn" onClick={() => setPendingDestructive(null)}>Batal</button></div></div>}
+          <div className="mt-3 flex gap-2"><input className="input font-mono" value={command} onChange={(e) => setCommand(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') runCommand().catch((err) => setError(String(err))); }} placeholder="Contoh: ls -la" /><button className="btn btn-primary" onClick={() => runCommand().catch((err) => setError(String(err)))}><Play size={16} /> Run</button></div>
+          {output && <div className="mt-3"><p className="muted text-sm">Exit: {output.exit_status ?? '—'}{output.timed_out ? ' • timeout' : ''} • {output.cwd}</p><pre className="terminal mt-2 max-h-80 overflow-auto p-3 text-xs">{output.stdout}{output.stderr ? `\n[stderr]\n${output.stderr}` : ''}</pre></div>}
+        </div>
+      </div>}
+    </Card>
   );
 }
 

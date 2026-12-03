@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import type {
   AppInfo, AuthInput, CalendarEvent, CalendarEventInput, ConnectionHistory, CryptoAlert, CryptoOverview, CryptoWatchlistItem,
-  DashboardWidget, EarthquakeRecord, EarthquakeRefresh, ExecOutput, IndicatorSet, Kline, Note, NoteInput, NotificationItem,
+  DashboardWidget, EarthquakeRecord, EarthquakeRefresh, ExecOutput, IndicatorSet, Kline, LocalCommandOutput, LocalDeviceInfo, LocalDirectory, LocalRoot, Note, NoteInput, NotificationItem,
   SshTestResult, StorageInfo, TaskInput, TaskItem, Ticker24h, VaultStatus, VpsMetrics, VpsServer, VpsServerInput, WeatherSummary, WorldClock,
 } from './types';
 
@@ -146,6 +146,14 @@ export const api = {
     const hit = ['rm -rf', 'mkfs', 'dd if=', 'shutdown', 'reboot', 'systemctl stop', 'docker system prune', 'drop database'].find((pattern) => lower.includes(pattern));
     return { destructive: Boolean(hit), reason: hit ?? null };
   },
+  async localDeviceInfo(): Promise<LocalDeviceInfo> { if (!isTauri) throw new Error('Info perangkat lokal hanya tersedia di aplikasi Tauri/Android'); return call('local_device_info'); },
+  async localRoots(): Promise<LocalRoot[]> { if (!isTauri) throw new Error('Directory lokal hanya tersedia di aplikasi Tauri/Android'); return call('local_roots_command'); },
+  async localListDirectory(rootPath: string, path: string): Promise<LocalDirectory> { if (!isTauri) throw new Error('Directory lokal hanya tersedia di aplikasi Tauri/Android'); return call('local_list_directory', { rootPath, path }); },
+  async localCreateDirectory(rootPath: string, path: string, name: string): Promise<LocalDirectory> { if (!isTauri) throw new Error('Directory lokal hanya tersedia di aplikasi Tauri/Android'); return call('local_create_directory', { rootPath, path, name }); },
+  async localRenameEntry(rootPath: string, path: string, newName: string): Promise<LocalDirectory> { if (!isTauri) throw new Error('Directory lokal hanya tersedia di aplikasi Tauri/Android'); return call('local_rename_entry', { rootPath, path, newName }); },
+  async localDeleteEntry(rootPath: string, path: string): Promise<LocalDirectory> { if (!isTauri) throw new Error('Directory lokal hanya tersedia di aplikasi Tauri/Android'); return call('local_delete_entry', { rootPath, path }); },
+  async localReadText(rootPath: string, path: string): Promise<string> { if (!isTauri) throw new Error('Directory lokal hanya tersedia di aplikasi Tauri/Android'); return call('local_read_text', { rootPath, path }); },
+  async localRunCommand(rootPath: string, cwd: string, command: string, confirmedDestructive: boolean): Promise<LocalCommandOutput> { if (!isTauri) throw new Error('CLI lokal hanya tersedia di aplikasi Tauri/Android'); return call('local_run_command', { rootPath, cwd, command, confirmedDestructive }); },
 
   async listWatchlist(): Promise<CryptoWatchlistItem[]> { return isTauri ? call('list_watchlist') : loadFallback().watchlist; },
   async addWatchlist(symbol: string, groupName: string): Promise<CryptoWatchlistItem> {

@@ -2,7 +2,7 @@
 
 Your Personal Digital Command Center.
 
-NEXORA is an Android-first personal productivity and information dashboard built with Rust, React, TypeScript, SQLite, and Tauri 2. It combines Saku VPS SSH management, crypto market information, BMKG earthquake monitoring, clocks, scheduling, notes, tasks, notifications, and personal utilities in one extensible application.
+NEXORA is an Android-first personal productivity and information dashboard by Faza X Maulana, built with Rust, React, TypeScript, SQLite, and Tauri 2. It combines Saku VPS SSH management, a local phone device panel, crypto market information, BMKG earthquake monitoring, clocks, scheduling, notes, tasks, notifications, and personal utilities in one extensible application.
 
 ## Status
 

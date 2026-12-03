@@ -38,11 +38,12 @@ export default function App() {
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [splash, setSplash] = useState(true);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [previousPage, setPreviousPage] = useState<PageId>('dashboard');
   const [unread, setUnread] = useState(0);
 
   useEffect(() => {
     api.listSettings().then((entries) => setSettings(Object.fromEntries(entries))).catch(() => undefined).finally(() => setSettingsLoaded(true));
-    const timer = setTimeout(() => setSplash(false), 950);
+    const timer = setTimeout(() => setSplash(false), 1650);
     return () => clearTimeout(timer);
   }, []);
 
@@ -89,18 +90,35 @@ export default function App() {
     return () => clearInterval(timer);
   }, [settings.notify_calendar, settings.notify_tasks]);
 
-  const navigate = (next: PageId) => { setPage(next); setMenuOpen(false); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+  const navigate = (next: PageId) => {
+    if (next === 'notifications' && page !== 'notifications') setPreviousPage(page);
+    setPage(next); setMenuOpen(false); window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+  const toggleNotifications = () => {
+    if (page === 'notifications') navigate(previousPage === 'notifications' ? 'dashboard' : previousPage);
+    else navigate('notifications');
+  };
   const showOnboarding = settingsLoaded && settings.onboarding_done !== 'true';
   const primaryNav = useMemo(() => navItems.slice(0, 4), []);
 
   if (splash) {
-    return <div className="grid min-h-screen place-items-center"><motion.div initial={{ opacity: 0, scale: .94 }} animate={{ opacity: 1, scale: 1 }} className="text-center"><Logo size={112} /><h1 className="mt-4 text-4xl font-black tracking-tight">NEXORA</h1><p className="muted mt-1">Your Personal Digital Command Center</p></motion.div></div>;
+    return (
+      <div className="splash-screen grid min-h-screen place-items-center px-6">
+        <motion.div initial={{ opacity: 0, scale: .94, y: 10 }} animate={{ opacity: 1, scale: 1, y: 0 }} transition={{ duration: .45 }} className="text-center">
+          <div className="splash-orbit mx-auto"><span className="splash-ring splash-ring-a" /><span className="splash-ring splash-ring-b" /><span className="splash-node splash-node-a" /><span className="splash-node splash-node-b" /><Logo size={118} /></div>
+          <h1 className="mt-5 text-5xl font-black tracking-tight">NEXORA</h1>
+          <p className="brand-signature mt-2">Faza X Maulana</p>
+          <p className="muted mx-auto mt-3 max-w-sm text-sm leading-6">Personal Command Center untuk Saku VPS, HP ini, crypto, gempa BMKG, jadwal, catatan, tugas, dan utilitas harian.</p>
+          <div className="splash-progress mx-auto mt-6"><span /></div>
+        </motion.div>
+      </div>
+    );
   }
 
   return (
     <div className="min-h-screen">
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-72 border-r border-[var(--border)] bg-[rgba(8,11,18,.72)] p-4 backdrop-blur-xl lg:block">
-        <button className="flex items-center gap-3" onClick={() => navigate('dashboard')}><Logo size={48} /><span className="text-left"><strong className="block text-xl">NEXORA</strong><span className="muted text-xs">Personal Command Center</span></span></button>
+        <button className="flex items-center gap-3" onClick={() => navigate('dashboard')}><Logo size={48} /><span className="text-left"><strong className="block text-xl">NEXORA</strong><span className="muted text-xs">Faza X Maulana • Personal Command Center</span></span></button>
         <nav className="mt-6 space-y-1">{navItems.map((item) => <NavButton key={item.id} item={item} active={page === item.id} unread={item.id === 'notifications' ? unread : 0} onClick={() => navigate(item.id)} />)}</nav>
       </aside>
 
@@ -109,7 +127,7 @@ export default function App() {
           <button className="flex items-center gap-3 lg:hidden" onClick={() => navigate('dashboard')}><Logo size={42} /><span className="text-left"><strong className="block">NEXORA</strong><span className="muted text-xs">{titles[page]}</span></span></button>
           <div className="hidden lg:block"><h1 className="text-xl font-black">{titles[page]}</h1><p className="muted text-sm">Offline-first • provider data berlabel sumber dan waktu</p></div>
           <div className="flex items-center gap-2">
-            <button className="btn relative !px-3" onClick={() => navigate('notifications')}><Bell size={18} />{unread > 0 && <span className="absolute -right-1 -top-1 grid h-5 min-w-5 place-items-center rounded-full bg-[var(--accent)] px-1 text-[10px] font-black text-black">{unread}</span>}</button>
+            <button className={`btn relative !px-3 ${page === 'notifications' ? '!border-[var(--accent)] !bg-[rgba(255,121,0,.16)]' : ''}`} onClick={toggleNotifications} aria-label={page === 'notifications' ? 'Tutup notifikasi' : 'Buka notifikasi'} aria-pressed={page === 'notifications'}><Bell size={18} />{unread > 0 && <span className="absolute -right-1 -top-1 grid h-5 min-w-5 place-items-center rounded-full bg-[var(--accent)] px-1 text-[10px] font-black text-black">{unread}</span>}</button>
             <button className="btn !px-3 lg:hidden" onClick={() => setMenuOpen(true)}><Menu size={18} /></button>
           </div>
         </div>
@@ -133,12 +151,12 @@ export default function App() {
         </AnimatePresence>
       </main>
 
-      <nav className="fixed inset-x-3 bottom-3 z-30 grid grid-cols-5 rounded-3xl border border-[var(--border)] bg-[rgba(13,17,27,.88)] p-2 shadow-2xl backdrop-blur-xl lg:hidden">
+      <nav className="bottom-nav fixed inset-x-3 z-30 grid grid-cols-5 rounded-3xl border border-[var(--border)] bg-[rgba(13,17,27,.92)] p-2 shadow-2xl backdrop-blur-xl lg:hidden">
         {primaryNav.map((item) => <BottomButton key={item.id} item={item} active={page === item.id} onClick={() => navigate(item.id)} />)}
         <button className="flex flex-col items-center gap-1 rounded-2xl px-2 py-2 text-[11px] font-bold text-[var(--muted)]" onClick={() => setMenuOpen(true)}><Menu size={20} />Lainnya</button>
       </nav>
 
-      <button className="btn btn-primary fixed bottom-24 right-4 z-30 !rounded-full !p-4 shadow-neon lg:bottom-6" onClick={() => setMenuOpen(true)} aria-label="Aksi cepat"><Sparkles size={20} /></button>
+      <button className="fab-safe btn btn-primary fixed right-4 z-30 !rounded-full !p-4 shadow-neon lg:bottom-6" onClick={() => setMenuOpen(true)} aria-label="Aksi cepat"><Sparkles size={20} /></button>
 
       <AnimatePresence>
         {menuOpen && <motion.div className="fixed inset-0 z-40 bg-black/55 p-4" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setMenuOpen(false)}>
