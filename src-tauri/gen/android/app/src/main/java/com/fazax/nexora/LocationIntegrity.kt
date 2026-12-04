@@ -63,7 +63,7 @@ object LocationIntegrity {
             val packages = activity.packageManager.getInstalledPackages(PackageManager.GET_PERMISSIONS)
             for (info in packages) {
                 val permissions = info.requestedPermissions ?: continue
-                if (permissions.contains(Manifest.permission.ACCESS_MOCK_LOCATION)) {
+                if (permissions.contains("android.permission.ACCESS_MOCK_LOCATION")) {
                     apps.put(info.packageName)
                     if (apps.length() >= 20) break
                 }
