@@ -980,6 +980,27 @@ fn clear_android_crash_log(app: tauri::AppHandle) -> CmdResult<()> {
 }
 
 #[tauri::command]
+fn last_android_exit_log(app: tauri::AppHandle) -> CmdResult<Option<String>> {
+    let data_dir = app.path().app_data_dir().map_err(|err| err.to_string())?;
+    let path = data_dir.join("last_android_exit.log");
+    match std::fs::read_to_string(path) {
+        Ok(text) if !text.trim().is_empty() => Ok(Some(text.chars().take(30000).collect())),
+        _ => Ok(None),
+    }
+}
+
+#[tauri::command]
+fn clear_android_exit_log(app: tauri::AppHandle) -> CmdResult<()> {
+    let data_dir = app.path().app_data_dir().map_err(|err| err.to_string())?;
+    let path = data_dir.join("last_android_exit.log");
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(err.to_string()),
+    }
+}
+
+#[tauri::command]
 fn location_integrity() -> CmdResult<serde_json::Value> {
     let raw = android_location::check()?;
     Ok(serde_json::from_str(&raw).unwrap_or_else(|_| serde_json::json!({ "permission_granted": false, "status": "error", "message": raw.chars().take(500).collect::<String>(), "mock_apps": [] })))
@@ -1045,7 +1066,7 @@ pub fn run() {
             list_watchlist, add_watchlist, update_watchlist, delete_watchlist, list_alerts, save_alert, delete_alert, crypto_overview, crypto_ticker, crypto_klines, crypto_indicators, crypto_trade_plan, crypto_position_size, crypto_ladder, list_trade_journal, save_trade_journal, delete_trade_journal, cve_refresh, export_encrypted_backup, list_encrypted_backups, import_encrypted_backup, network_diagnose, port_scan,
             earthquake_refresh, list_earthquakes, earthquake_distance, weather_fetch,
             list_world_clocks, save_world_clock, delete_world_clock, convert_time,
-            list_events, save_event, delete_event, list_notes, save_note, delete_note, list_tasks, save_task, delete_task, list_alarms, save_alarm, delete_alarm, mark_alarm_fired, set_alarm_pin, alarm_pin_set, verify_alarm_pin, exit_app, last_panic_log, clear_panic_log, last_android_crash_log, clear_android_crash_log, location_integrity, save_alarm_sound, list_alarm_sounds, get_alarm_sound_data, list_ai_providers, save_ai_provider, delete_ai_provider, ai_chat,
+            list_events, save_event, delete_event, list_notes, save_note, delete_note, list_tasks, save_task, delete_task, list_alarms, save_alarm, delete_alarm, mark_alarm_fired, set_alarm_pin, alarm_pin_set, verify_alarm_pin, exit_app, last_panic_log, clear_panic_log, last_android_crash_log, clear_android_crash_log, last_android_exit_log, clear_android_exit_log, location_integrity, save_alarm_sound, list_alarm_sounds, get_alarm_sound_data, list_ai_providers, save_ai_provider, delete_ai_provider, ai_chat,
             list_notifications, create_notification, mark_notification_read, clear_notifications
         ])
         .run(tauri::generate_context!())

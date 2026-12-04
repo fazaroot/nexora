@@ -124,7 +124,7 @@ export function clearBreadcrumbs() {
   try { localStorage.removeItem(BREADCRUMB_KEY); } catch { /* ignore */ }
 }
 
-export function formatClientErrors(entries: ClientErrorLog[], panicLog?: string | null, androidCrashLog?: string | null, breadcrumbs: Breadcrumb[] = []) {
+export function formatClientErrors(entries: ClientErrorLog[], panicLog?: string | null, androidCrashLog?: string | null, breadcrumbs: Breadcrumb[] = [], androidExitLog?: string | null) {
   const lines = [`NEXORA log error (${entries.length} entri client, maks ${MAX_CLIENT_ERROR_LOGS})`];
   for (const entry of entries) {
     lines.push('', `[${entry.at}] ${entry.source} • ${entry.page}${entry.count ? ` • ${entry.count}x` : ''}`, entry.message);
@@ -132,6 +132,7 @@ export function formatClientErrors(entries: ClientErrorLog[], panicLog?: string 
   }
   if (panicLog) lines.push('', '[Rust panic terakhir]', panicLog);
   if (androidCrashLog) lines.push('', '[Android crash terakhir]', androidCrashLog);
+  if (androidExitLog) lines.push('', '[Riwayat keluar Android]', androidExitLog);
   if (breadcrumbs.length) {
     lines.push('', '[Jejak terakhir sebelum crash]');
     for (const crumb of [...breadcrumbs].reverse()) lines.push(`[${crumb.at}] ${crumb.event}${crumb.detail ? ` • ${crumb.detail}` : ''}`);

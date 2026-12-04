@@ -363,6 +363,8 @@ export const api = {
   async clearPanicLog() { if (!isTauri) return; return call('clear_panic_log'); },
   async lastAndroidCrashLog(): Promise<string | null> { return isTauri ? call('last_android_crash_log') : null; },
   async clearAndroidCrashLog() { if (!isTauri) return; return call('clear_android_crash_log'); },
+  async lastAndroidExitLog(): Promise<string | null> { return isTauri ? call('last_android_exit_log') : null; },
+  async clearAndroidExitLog() { if (!isTauri) return; return call('clear_android_exit_log'); },
   async locationIntegrity(): Promise<LocationIntegrityResult> { return isTauri ? call('location_integrity') : { permission_granted: false, status: 'unavailable', message: 'Anti Fake GPS hanya tersedia di Android', mock_apps: [] }; },
   async listNotifications(): Promise<NotificationItem[]> { return isTauri ? call('list_notifications') : loadFallback().notifications; },
   async createNotification(category: string, title: string, body: string, source: string, externalId?: string): Promise<NotificationItem | null> {
