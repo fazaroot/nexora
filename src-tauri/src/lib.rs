@@ -958,46 +958,51 @@ fn last_panic_log(app: tauri::AppHandle) -> CmdResult<Option<String>> {
     }
 }
 
+fn android_log_candidates(app: &tauri::AppHandle, filename: &str) -> CmdResult<Vec<std::path::PathBuf>> {
+    let data_dir = app.path().app_data_dir().map_err(|err| err.to_string())?;
+    Ok(vec![data_dir.join(filename), data_dir.join("files").join(filename)])
+}
+
+fn read_android_log(app: &tauri::AppHandle, filename: &str, max_chars: usize) -> CmdResult<Option<String>> {
+    for path in android_log_candidates(app, filename)? {
+        if let Ok(text) = std::fs::read_to_string(path) {
+            if !text.trim().is_empty() {
+                return Ok(Some(text.chars().take(max_chars).collect()));
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn clear_android_log(app: &tauri::AppHandle, filename: &str) -> CmdResult<()> {
+    for path in android_log_candidates(app, filename)? {
+        match std::fs::remove_file(path) {
+            Ok(()) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err.to_string()),
+        }
+    }
+    Ok(())
+}
+
 #[tauri::command]
 fn last_android_crash_log(app: tauri::AppHandle) -> CmdResult<Option<String>> {
-    let data_dir = app.path().app_data_dir().map_err(|err| err.to_string())?;
-    let path = data_dir.join("last_android_crash.log");
-    match std::fs::read_to_string(path) {
-        Ok(text) if !text.trim().is_empty() => Ok(Some(text.chars().take(20000).collect())),
-        _ => Ok(None),
-    }
+    read_android_log(&app, "last_android_crash.log", 20000)
 }
 
 #[tauri::command]
 fn clear_android_crash_log(app: tauri::AppHandle) -> CmdResult<()> {
-    let data_dir = app.path().app_data_dir().map_err(|err| err.to_string())?;
-    let path = data_dir.join("last_android_crash.log");
-    match std::fs::remove_file(path) {
-        Ok(()) => Ok(()),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(err) => Err(err.to_string()),
-    }
+    clear_android_log(&app, "last_android_crash.log")
 }
 
 #[tauri::command]
 fn last_android_exit_log(app: tauri::AppHandle) -> CmdResult<Option<String>> {
-    let data_dir = app.path().app_data_dir().map_err(|err| err.to_string())?;
-    let path = data_dir.join("last_android_exit.log");
-    match std::fs::read_to_string(path) {
-        Ok(text) if !text.trim().is_empty() => Ok(Some(text.chars().take(30000).collect())),
-        _ => Ok(None),
-    }
+    read_android_log(&app, "last_android_exit.log", 30000)
 }
 
 #[tauri::command]
 fn clear_android_exit_log(app: tauri::AppHandle) -> CmdResult<()> {
-    let data_dir = app.path().app_data_dir().map_err(|err| err.to_string())?;
-    let path = data_dir.join("last_android_exit.log");
-    match std::fs::remove_file(path) {
-        Ok(()) => Ok(()),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(err) => Err(err.to_string()),
-    }
+    clear_android_log(&app, "last_android_exit.log")
 }
 
 #[tauri::command]

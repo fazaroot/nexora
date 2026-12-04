@@ -18,6 +18,7 @@ object CrashLogger {
                 var combined = existing + entry
                 if (combined.length > 20000) combined = combined.takeLast(20000)
                 file.writeText(combined)
+                try { File(context.dataDir, "last_android_crash.log").writeText(combined) } catch (_: Exception) {}
             } catch (_: Exception) {
             }
             if (previous != null) {

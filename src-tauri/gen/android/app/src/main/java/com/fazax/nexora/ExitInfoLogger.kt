@@ -9,14 +9,29 @@ import java.time.Instant
 
 object ExitInfoLogger {
     fun capture(context: Context) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        val text = StringBuilder()
+        text.append("Riwayat keluar proses Android untuk ${context.packageName}\n")
+        text.append("Dicatat saat aplikasi dibuka: ${Instant.now()}\n")
+        text.append("sdk=${Build.VERSION.SDK_INT}\n")
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            text.append("status=tidak tersedia sebelum Android 11\n")
+            writeLogs(context, text.toString())
+            return
+        }
         try {
-            val manager = context.getSystemService(ActivityManager::class.java) ?: return
+            val manager = context.getSystemService(ActivityManager::class.java)
+            if (manager == null) {
+                text.append("status=ActivityManager tidak tersedia\n")
+                writeLogs(context, text.toString())
+                return
+            }
             val exits = manager.getHistoricalProcessExitReasons(context.packageName, 0, 10)
-            if (exits.isEmpty()) return
-            val text = StringBuilder()
-            text.append("Riwayat keluar proses Android untuk ${context.packageName}\n")
-            text.append("Dicatat saat aplikasi dibuka: ${Instant.now()}\n")
+            text.append("exit_count=${exits.size}\n")
+            if (exits.isEmpty()) {
+                text.append("status=Android tidak mengembalikan riwayat keluar untuk paket ini\n")
+                writeLogs(context, text.toString())
+                return
+            }
             for (info in exits) {
                 text.append("\n---\n")
                 text.append("timestamp=${Instant.ofEpochMilli(info.timestamp)}\n")
@@ -30,9 +45,17 @@ object ExitInfoLogger {
                 text.append("description=${info.description ?: ""}\n")
                 appendTrace(context, info, text)
             }
-            File(context.filesDir, "last_android_exit.log").writeText(text.toString().take(30000))
-        } catch (_: Exception) {
+            writeLogs(context, text.toString().take(30000))
+        } catch (error: Exception) {
+            text.append("status=gagal membaca riwayat keluar Android\n")
+            text.append("error=${error.javaClass.simpleName}: ${error.message ?: ""}\n")
+            writeLogs(context, text.toString().take(30000))
         }
+    }
+
+    private fun writeLogs(context: Context, content: String) {
+        try { File(context.filesDir, "last_android_exit.log").writeText(content) } catch (_: Exception) {}
+        try { File(context.dataDir, "last_android_exit.log").writeText(content) } catch (_: Exception) {}
     }
 
     private fun appendTrace(context: Context, info: ApplicationExitInfo, text: StringBuilder) {
