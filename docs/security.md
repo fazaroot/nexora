@@ -15,6 +15,7 @@
 
 - VPS passwords and private keys are accepted through secure input fields and passed only to the Rust command that needs them.
 - Saved secrets are encrypted with AES-256-GCM using a key derived from the user's vault passphrase with Argon2id.
+- Optional biometric unlock stores only a Keystore-wrapped copy of the vault key: Android Keystore holds the wrapping AES key, BiometricPrompt with a CryptoObject is required to unwrap it, and the passphrase remains the fallback if biometrics change or become unavailable.
 - SQLite stores only encrypted secret blobs, salt/nonce metadata, and non-secret profile fields.
 - Logs and activity records must not include passwords, private keys, or full secret material.
 
@@ -26,7 +27,7 @@
 
 ## Known hardening gaps
 
-- Android Keystore wrapping and biometric vault unlock require a native Android plugin and POCO M6 verification; v0.1.4 does not claim them.
+- Android Keystore biometric unlock is implemented in v0.1.5 but still requires POCO M6 verification for prompt behavior, enrollment invalidation, and HyperOS lifecycle behavior before it is claimed as device-proven.
 - Full `.nexora` backups are encrypted with a user backup password, but the archive still contains the encrypted vault blobs from SQLite; protect the backup password and file.
 
 ## Local phone mode

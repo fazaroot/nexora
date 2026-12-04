@@ -89,7 +89,7 @@ export function SettingsPage({ settings, onSettingsChange, onNavigateDashboard }
           <button className="btn" onClick={async () => { try { if (!window.confirm('Import backup ini? Database saat ini akan disalin sebagai pengaman, lalu diganti. Aplikasi harus dibuka ulang setelah import.')) return; const result = await api.importEncryptedBackup(importPath, backupPassword); setSuccess(result.message); } catch (err) { setError(String(err)); } }}><Upload size={16} /> Import backup</button>
         </div>
         <div className="mt-4 space-y-2">{backups.map((backup) => <button key={backup.path} className="glass-soft block w-full p-3 text-left" onClick={() => setImportPath(backup.path)}><strong>{backup.path.split('/').pop()}</strong><span className="muted block break-all text-xs">{backup.path} • {bytesLabel(backup.bytes)}</span></button>)}{!backups.length && <p className="muted text-sm">Belum ada backup .nexora di folder backup aplikasi.</p>}</div>
-        <p className="muted mt-3 text-sm">Biometric unlock dan Android Keystore wrapping belum diaktifkan di v0.1.4 karena membutuhkan plugin native Android terpisah; vault tetap memakai passphrase Argon2id + AES-256-GCM dan tidak diklaim sebagai Keystore.</p>
+        <p className="muted mt-3 text-sm">Biometric unlock memakai Android Keystore di Saku VPS: kunci vault dibungkus key Keystore yang wajib autentikasi biometrik kuat. Passphrase Argon2id + AES-256-GCM tetap menjadi cadangan bila biometrik berubah atau tidak tersedia.</p>
       </Card>
 
       <Card>

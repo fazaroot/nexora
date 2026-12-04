@@ -35,7 +35,8 @@ export interface TaskItem { id: string; title: string; description: string; cate
 export interface TaskInput { id?: string | null; title: string; description: string; category: string; priority: string; due_at: string | null; completed: boolean; reminder_minutes: number }
 export interface NotificationItem { id: string; category: string; title: string; body: string; source: string; external_id: string | null; read: boolean; created_at: string }
 export interface StorageInfo { database_path: string; database_bytes: number; integrity: string; counts: [string, number][] }
-export interface VaultStatus { configured: boolean; unlocked: boolean }
+export interface VaultStatus { configured: boolean; unlocked: boolean; biometric_enabled?: boolean }
+export interface BiometricStatus { available: boolean; enabled: boolean; configured?: boolean; unlocked?: boolean; error?: string | null }
 export interface LocalStorageVolume { label: string; path: string; total_bytes: number | null; available_bytes: number | null; used_percent: number | null }
 export interface LocalDeviceInfo { os_name: string; os_version: string | null; sdk_version: string | null; manufacturer: string | null; brand: string | null; model: string | null; build_id: string | null; kernel: string | null; arch: string; cpu_model: string | null; cpu_cores: number | null; ram_total_bytes: number | null; ram_available_bytes: number | null; uptime_seconds: number | null; battery_percent: number | null; battery_status: string | null; storage: LocalStorageVolume[] }
 export interface LocalRoot { label: string; path: string; writable: boolean }
@@ -52,4 +53,4 @@ export interface TradeJournalInput { id?: string | null; symbol: string; mode: s
 export interface CveMatch { cve_id: string; vendor_project: string; product: string; vulnerability_name: string; date_added: string; due_date: string; short_description: string; required_action: string; known_ransomware_campaign_use: string; matched_keywords: string[] }
 export interface CveRefresh { matches: CveMatch[]; notifications_created: number; catalog_version: string | null; date_released: string | null; source: string; fetched_at: string }
 export interface BackupInfo { path: string; bytes: number; created_at: string; restart_required: boolean; message: string }
-export interface NetworkDiagnosticResult { target: string; dns_addresses: string[]; tcp_open: boolean | null; tcp_latency_ms: number | null; http_status: number | null; https_ok: boolean | null; message: string; checked_at: string }
+export interface NetworkDiagnosticResult { target: string; dns_addresses: string[]; tcp_open: boolean | null; tcp_latency_ms: number | null; http_status: number | null; https_ok: boolean | null; tls_verified: boolean | null; cert_not_before: string | null; cert_not_after: string | null; cert_days_remaining: number | null; cert_subject: string | null; cert_issuer: string | null; cert_error: string | null; message: string; checked_at: string }

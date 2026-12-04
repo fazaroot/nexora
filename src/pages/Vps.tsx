@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, Clipboard, Clock3, Download, File, Folder, FolderPlus, HardDrive, KeyRound, Pencil, Play, Plus, RefreshCw, Save, Server, ShieldCheck, Smartphone, TerminalSquare, Trash2, Upload, X, Zap } from 'lucide-react';
 import { api } from '../lib/api';
-import type { AuthInput, ConnectionHistory, ExecOutput, FileTransferResult, LocalCommandOutput, LocalDeviceInfo, LocalDirectory, LocalFileEntry, LocalRoot, SftpList, SshSnippet, VaultStatus, VpsMetrics, VpsServer, VpsServerInput } from '../lib/types';
+import type { AuthInput, BiometricStatus, ConnectionHistory, ExecOutput, FileTransferResult, LocalCommandOutput, LocalDeviceInfo, LocalDirectory, LocalFileEntry, LocalRoot, SftpList, SshSnippet, VaultStatus, VpsMetrics, VpsServer, VpsServerInput } from '../lib/types';
 import { bytesLabel, formatDateTime, formatNumber, uptimeLabel } from '../lib/utils';
 import { Card, EmptyState, ErrorBox, Field, Loading, SectionTitle, StatusPill, SuccessBox } from '../components/ui';
 
@@ -20,6 +20,7 @@ export function VpsPage() {
   const [editing, setEditing] = useState(false);
   const [auth, setAuth] = useState<AuthInput>({ password: '', private_key: '', key_passphrase: '', use_saved_secret: false });
   const [vault, setVault] = useState<VaultStatus>({ configured: false, unlocked: false });
+  const [biometric, setBiometric] = useState<BiometricStatus>({ available: false, enabled: false, error: null });
   const [passphrase, setPassphrase] = useState('');
   const [metrics, setMetrics] = useState<VpsMetrics | null>(null);
   const [toolOutput, setToolOutput] = useState<ExecOutput | null>(null);
@@ -49,8 +50,8 @@ export function VpsPage() {
   const selected = servers.find((server) => server.id === selectedId) ?? servers[0];
 
   const load = async () => {
-    const [serverList, vaultStatus, snippetList, roots] = await Promise.all([api.listVpsServers(), api.vaultStatus(), api.listSshSnippets(), api.localRoots().catch(() => [])]);
-    setServers(serverList); setVault(vaultStatus); setSnippets(snippetList); setLocalRoots(roots);
+    const [serverList, vaultStatus, biometricStatus, snippetList, roots] = await Promise.all([api.listVpsServers(), api.vaultStatus(), api.biometricStatus().catch(() => ({ available: false, enabled: false, error: 'Biometric tidak tersedia' })), api.listSshSnippets(), api.localRoots().catch(() => [])]);
+    setServers(serverList); setVault(vaultStatus); setBiometric(biometricStatus); setSnippets(snippetList); setLocalRoots(roots);
     const writableRoot = roots.find((root) => root.writable) ?? roots[0];
     if (writableRoot) { setSftpRootPath((current) => current || writableRoot.path); setSftpLocalPath((current) => current || `${writableRoot.path}/nexora-sftp-download`); }
     if (!selectedId && serverList[0]) setSelectedId(serverList[0].id);
@@ -221,7 +222,7 @@ export function VpsPage() {
       </Card>}
 
       {selected && <Card>
-        <SectionTitle title="Autentikasi & Vault" subtitle="Vault memakai passphrase untuk mengenkripsi secret tersimpan. Android Keystore wrapping belum diklaim sebelum plugin native terverifikasi." />
+        <SectionTitle title="Autentikasi & Vault" subtitle="Vault memakai passphrase Argon2id + AES-256-GCM. Biometric memakai Android Keystore untuk membungkus kunci vault; passphrase tetap jadi cadangan." />
         {selected.auth_method === 'none' ? <div className="glass-soft p-3 text-sm">Profil ini memakai auth <strong>none</strong>. Tidak ada password/private key yang dikirim; koneksi hanya berhasil jika server mengizinkan none auth. Verifikasi host key tetap aktif.</div> : <>
         <div className="grid gap-3 md:grid-cols-2">
           <Field label="Password SSH (transien)"><input className="input" type="password" value={auth.password ?? ''} onChange={(e) => setAuth({ ...auth, password: e.target.value })} autoComplete="current-password" /></Field>
@@ -237,10 +238,15 @@ export function VpsPage() {
         </div>
         <div className="mt-3 flex flex-wrap gap-2">
           <StatusPill tone={vault.unlocked ? 'success' : 'muted'}>{vault.unlocked ? 'Vault terbuka' : 'Vault terkunci'}</StatusPill>
+          <StatusPill tone={biometric.enabled ? 'success' : biometric.available ? 'info' : 'muted'}>{biometric.enabled ? 'Biometric aktif' : biometric.available ? 'Biometric tersedia' : 'Biometric tidak tersedia'}</StatusPill>
+          {biometric.enabled && !vault.unlocked && <button className="btn btn-primary" onClick={() => run(async () => { await api.biometricUnlock(); setSuccess('Vault terbuka dengan biometric.'); await load(); })}>Buka dengan biometric</button>}
+          {!biometric.enabled && <button className="btn" disabled={!vault.unlocked || !biometric.available} onClick={() => run(async () => { await api.biometricEnable(); setSuccess('Biometric Keystore aktif untuk vault.'); await load(); })}>Aktifkan biometric</button>}
+          {biometric.enabled && <button className="btn" onClick={() => run(async () => { if (!window.confirm('Nonaktifkan biometric vault? Passphrase tetap bisa dipakai.')) return; await api.biometricDisable(); setSuccess('Biometric vault dinonaktifkan.'); await load(); })}>Nonaktifkan biometric</button>}
           <button className="btn" disabled={!vault.unlocked} onClick={() => saveSecret('password', auth.password)}>Simpan password</button>
           <button className="btn" disabled={!vault.unlocked} onClick={() => saveSecret('private_key', auth.private_key)}>Simpan private key</button>
           <button className="btn" disabled={!vault.unlocked} onClick={() => saveSecret('key_passphrase', auth.key_passphrase)}>Simpan passphrase key</button>
         </div>
+        {biometric.error && <p className="muted mt-2 text-sm">Biometric: {biometric.error}</p>}
         </>}
         <div className="mt-4 flex flex-wrap gap-2">
           <button className="btn btn-primary" onClick={testConnection}><ShieldCheck size={16} /> Tes koneksi</button>

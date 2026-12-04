@@ -2,7 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import type {
   AppInfo, AuthInput, CalendarEvent, CalendarEventInput, ConnectionHistory, CryptoAlert, CryptoOverview, CryptoWatchlistItem,
   DashboardWidget, EarthquakeRecord, EarthquakeRefresh, ExecOutput, IndicatorSet, Kline, LadderInput, LadderOutput, LocalCommandOutput, LocalDeviceInfo, LocalDirectory, LocalRoot, Note, NoteInput, NotificationItem, PositionSizeInput, PositionSizeOutput, TradePlanInput, TradePlanOutput,
-  BackupInfo, CveRefresh, FileTransferResult, NetworkDiagnosticResult, SftpList, SshSnippet, SshSnippetInput, SshTestResult, StorageInfo, TaskInput, TaskItem, Ticker24h, TradeJournalEntry, TradeJournalInput, VaultStatus, VpsMetrics, VpsServer, VpsServerInput, WeatherSummary, WorldClock,
+  BackupInfo, BiometricStatus, CveRefresh, FileTransferResult, NetworkDiagnosticResult, SftpList, SshSnippet, SshSnippetInput, SshTestResult, StorageInfo, TaskInput, TaskItem, Ticker24h, TradeJournalEntry, TradeJournalInput, VaultStatus, VpsMetrics, VpsServer, VpsServerInput, WeatherSummary, WorldClock,
 } from './types';
 
 const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -170,6 +170,10 @@ export const api = {
   async vaultSetup(passphrase: string) { if (!isTauri) throw new Error('Vault aman hanya tersedia di aplikasi Tauri/Android'); return call('vault_setup', { passphrase }); },
   async vaultUnlock(passphrase: string) { if (!isTauri) throw new Error('Vault aman hanya tersedia di aplikasi Tauri/Android'); return call('vault_unlock', { passphrase }); },
   async vaultLock() { if (isTauri) return call('vault_lock'); },
+  async biometricStatus(): Promise<BiometricStatus> { return isTauri ? call('biometric_status') : { available: false, enabled: false, error: 'Biometric hanya tersedia di Android' }; },
+  async biometricEnable(): Promise<BiometricStatus> { if (!isTauri) throw new Error('Biometric hanya tersedia di Android'); return call('biometric_enable'); },
+  async biometricUnlock(): Promise<BiometricStatus> { if (!isTauri) throw new Error('Biometric hanya tersedia di Android'); return call('biometric_unlock'); },
+  async biometricDisable(): Promise<BiometricStatus> { if (!isTauri) throw new Error('Biometric hanya tersedia di Android'); return call('biometric_disable'); },
   async saveVpsSecret(serverId: string, kind: string, secret: string) { if (!isTauri) throw new Error('Secret tidak disimpan di browser preview'); return call('save_vps_secret', { serverId, kind, secret }); },
   async deleteVpsSecret(serverId: string, kind: string) { if (isTauri) return call('delete_vps_secret', { serverId, kind }); },
   async vpsTestConnection(serverId: string, auth: AuthInput): Promise<SshTestResult> { if (!isTauri) throw new Error('SSH hanya tersedia di aplikasi Tauri/Android'); return call('vps_test_connection', { serverId, auth }); },

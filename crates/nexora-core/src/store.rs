@@ -2,6 +2,7 @@ use crate::db;
 use crate::models::*;
 use crate::vault;
 use crate::{NexoraError, Result};
+use base64::{engine::general_purpose::STANDARD, Engine};
 use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use std::path::{Path, PathBuf};
@@ -205,7 +206,8 @@ impl Store {
 
     pub fn vault_status(&self) -> Result<serde_json::Value> {
         let configured = self.conn.query_row("SELECT value FROM vault_meta WHERE key='verifier'", [], |row| row.get::<_, String>(0)).optional()?.is_some();
-        Ok(serde_json::json!({ "configured": configured, "unlocked": self.vault_key.is_some() }))
+        let biometric_enabled = self.conn.query_row("SELECT value FROM vault_meta WHERE key='biometric_enabled'", [], |row| row.get::<_, String>(0)).optional()?.map(|value| value == "true").unwrap_or(false);
+        Ok(serde_json::json!({ "configured": configured, "unlocked": self.vault_key.is_some(), "biometric_enabled": biometric_enabled }))
     }
 
     pub fn vault_setup(&mut self, passphrase: &str) -> Result<()> {
@@ -229,6 +231,27 @@ impl Store {
     }
 
     pub fn vault_lock(&mut self) { self.vault_key = None; }
+
+    pub fn vault_key_base64_for_biometric(&self) -> Result<String> {
+        Ok(STANDARD.encode(self.require_vault_key()?))
+    }
+
+    pub fn vault_unlock_with_key_base64(&mut self, key_base64: &str) -> Result<()> {
+        let key_bytes = STANDARD.decode(key_base64).map_err(|err| NexoraError::Vault(err.to_string()))?;
+        if key_bytes.len() != 32 { return Err(NexoraError::Vault("biometric vault key length is invalid".to_string())); }
+        let mut key = [0u8; 32];
+        key.copy_from_slice(&key_bytes);
+        let verifier: String = self.conn.query_row("SELECT value FROM vault_meta WHERE key='verifier'", [], |row| row.get(0)).optional()?.ok_or_else(|| NexoraError::Vault("vault verifier is missing".to_string()))?;
+        let plain = vault::decrypt_with_key(&key, &verifier)?;
+        if plain != vault::VERIFIER_PLAINTEXT { return Err(NexoraError::Vault("invalid biometric vault key".to_string())); }
+        self.vault_key = Some(key);
+        Ok(())
+    }
+
+    pub fn set_biometric_enabled(&mut self, enabled: bool) -> Result<()> {
+        self.conn.execute("INSERT INTO vault_meta(key,value) VALUES('biometric_enabled',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![if enabled { "true" } else { "false" }])?;
+        Ok(())
+    }
 
     fn require_vault_key(&self) -> Result<[u8; 32]> {
         self.vault_key.ok_or_else(|| NexoraError::Vault("vault is locked".to_string()))
@@ -601,8 +624,11 @@ mod tests {
         store.vault_setup("correct horse battery staple").unwrap();
         store.save_vps_secret(&server.id, "password", "secret-value").unwrap();
         assert_eq!(store.get_vps_secret(&server.id, "password").unwrap().unwrap(), "secret-value");
+        let biometric_key = store.vault_key_base64_for_biometric().unwrap();
         store.vault_lock();
         assert!(store.get_vps_secret(&server.id, "password").is_err());
+        store.vault_unlock_with_key_base64(&biometric_key).unwrap();
+        assert_eq!(store.get_vps_secret(&server.id, "password").unwrap().unwrap(), "secret-value");
     }
 
     #[test]

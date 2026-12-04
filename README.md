@@ -31,7 +31,8 @@ Android builds require JDK 17, Android SDK/NDK, and Rust Android targets. GitHub
 ## Security notes
 
 - SSH host-key verification is enabled by default. Unknown host keys require explicit user confirmation; changed keys are blocked.
-- VPS passwords and SSH private keys are never stored in plaintext SQLite columns. Saved secrets are encrypted with a passphrase-derived vault key. SSH auth can be password, private key, or none for servers that explicitly allow none authentication.
+- VPS passwords and SSH private keys are never stored in plaintext SQLite columns. Saved secrets are encrypted with a passphrase-derived vault key. Optional biometric unlock wraps that vault key with an Android Keystore key that requires strong biometric authentication; the passphrase remains the fallback. SSH auth can be password, private key, or none for servers that explicitly allow none authentication.
+- Network diagnostics read TLS certificate validity dates for port 443 by performing a TLS handshake and parsing the presented certificate; verification status is reported separately from expiry dates.
 - SFTP transfers use the same SSH host-key verification and are limited to 25 MB per file; cron saving creates a backup of the previous crontab in the server home directory when one exists.
 - Full backups export the SQLite database (including encrypted vault blobs) into a password-protected `.nexora` archive; import requires restarting the app.
 - Crypto trading tools are simulations only: candlestick overlays, spot/futures PnL, TP/SL, liquidation-estimate, position-size, ladder calculators, and the trading journal do not place exchange orders.

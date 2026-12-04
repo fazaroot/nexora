@@ -15,6 +15,8 @@ use std::time::Duration;
 use tauri::{AppHandle, Manager, State};
 use tokio::sync::Mutex as AsyncMutex;
 
+mod android_biometric;
+
 struct AppState {
     store: Mutex<Store>,
     ssh_sessions: AsyncMutex<HashMap<String, SshSession>>,
@@ -183,6 +185,60 @@ fn vault_unlock(state: State<AppState>, passphrase: String) -> CmdResult<()> {
 fn vault_lock(state: State<AppState>) -> CmdResult<()> {
     state.store.lock().map_err(|e| e.to_string())?.vault_lock();
     Ok(())
+}
+
+fn parse_biometric_json(raw: String) -> CmdResult<serde_json::Value> {
+    serde_json::from_str(&raw).map_err(|err| err.to_string())
+}
+
+fn biometric_error(value: &serde_json::Value) -> String {
+    value.get("error").and_then(|item| item.as_str()).unwrap_or("Biometric operation failed").to_string()
+}
+
+#[tauri::command]
+fn biometric_status(state: State<AppState>) -> CmdResult<serde_json::Value> {
+    let mut value = parse_biometric_json(android_biometric::status()?)?;
+    let store_status = state.store.lock().map_err(|e| e.to_string())?.vault_status().map_err(|e| e.to_string())?;
+    if let Some(object) = value.as_object_mut() {
+        object.insert("configured".to_string(), store_status.get("configured").cloned().unwrap_or(serde_json::Value::Bool(false)));
+        object.insert("unlocked".to_string(), store_status.get("unlocked").cloned().unwrap_or(serde_json::Value::Bool(false)));
+    }
+    Ok(value)
+}
+
+#[tauri::command]
+fn biometric_enable(state: State<AppState>) -> CmdResult<serde_json::Value> {
+    let key = {
+        let store = state.store.lock().map_err(|e| e.to_string())?;
+        store.vault_key_base64_for_biometric().map_err(|e| e.to_string())?
+    };
+    let value = parse_biometric_json(android_biometric::enable(&key)?)?;
+    if value.get("ok").and_then(|item| item.as_bool()) != Some(true) {
+        return Err(biometric_error(&value));
+    }
+    state.store.lock().map_err(|e| e.to_string())?.set_biometric_enabled(true).map_err(|e| e.to_string())?;
+    biometric_status(state)
+}
+
+#[tauri::command]
+fn biometric_unlock(state: State<AppState>) -> CmdResult<serde_json::Value> {
+    let value = parse_biometric_json(android_biometric::unlock()?)?;
+    if value.get("ok").and_then(|item| item.as_bool()) != Some(true) {
+        return Err(biometric_error(&value));
+    }
+    let key = value.get("vault_key_base64").and_then(|item| item.as_str()).ok_or_else(|| "Biometric unlock did not return a vault key".to_string())?;
+    state.store.lock().map_err(|e| e.to_string())?.vault_unlock_with_key_base64(key).map_err(|e| e.to_string())?;
+    biometric_status(state)
+}
+
+#[tauri::command]
+fn biometric_disable(state: State<AppState>) -> CmdResult<serde_json::Value> {
+    let value = parse_biometric_json(android_biometric::disable()?)?;
+    if value.get("ok").and_then(|item| item.as_bool()) != Some(true) {
+        return Err(biometric_error(&value));
+    }
+    state.store.lock().map_err(|e| e.to_string())?.set_biometric_enabled(false).map_err(|e| e.to_string())?;
+    biometric_status(state)
 }
 
 #[tauri::command]
@@ -736,7 +792,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             app_info, storage_info, list_settings, set_setting, dashboard_layout, save_dashboard_layout,
-            list_vps_servers, save_vps_server, delete_vps_server, vps_connection_history, vault_status, vault_setup, vault_unlock, vault_lock, save_vps_secret, delete_vps_secret,
+            list_vps_servers, save_vps_server, delete_vps_server, vps_connection_history, vault_status, vault_setup, vault_unlock, vault_lock, biometric_status, biometric_enable, biometric_unlock, biometric_disable, save_vps_secret, delete_vps_secret,
             vps_test_connection, vps_metrics, vps_tool, list_ssh_snippets, save_ssh_snippet, delete_ssh_snippet, vps_cron_get, vps_cron_set, sftp_list, sftp_download, sftp_upload, ssh_open_session, ssh_send_input, ssh_poll_output, ssh_close_session, classify_command,
             local_device_info, local_roots_command, local_list_directory, local_create_directory, local_rename_entry, local_delete_entry, local_read_text, local_run_command,
             list_watchlist, add_watchlist, update_watchlist, delete_watchlist, list_alerts, save_alert, delete_alert, crypto_overview, crypto_ticker, crypto_klines, crypto_indicators, crypto_trade_plan, crypto_position_size, crypto_ladder, list_trade_journal, save_trade_journal, delete_trade_journal, cve_refresh, export_encrypted_backup, list_encrypted_backups, import_encrypted_backup, network_diagnose,
