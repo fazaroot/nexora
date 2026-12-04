@@ -18,6 +18,15 @@ const modules: { id: PageId; label: string; desc: string; icon: typeof Server }[
   { id: 'settings', label: 'Settings', desc: 'Tema & data', icon: Settings },
 ];
 
+let cachedCryptoOverview: { at: number; value: CryptoOverview } | null = null;
+
+async function loadCryptoOverviewCached(force = false) {
+  if (!force && cachedCryptoOverview && Date.now() - cachedCryptoOverview.at < 60000) return cachedCryptoOverview.value;
+  const value = await api.cryptoOverview();
+  cachedCryptoOverview = { at: Date.now(), value };
+  return value;
+}
+
 export function Dashboard({ navigate }: { navigate: (page: PageId) => void; settings: Record<string, string> }) {
   const [now, setNow] = useState(new Date());
   const [servers, setServers] = useState<VpsServer[]>([]);
@@ -39,10 +48,10 @@ export function Dashboard({ navigate }: { navigate: (page: PageId) => void; sett
       ]);
       setServers(serverList); setEvents(eventList); setTasks(taskList); setNotifications(notificationList); setQuakes(quakeList);
       if (refreshProviders) {
-        const [overview, quakeRefresh] = await Promise.all([api.cryptoOverview(), api.earthquakeRefresh()]);
+        const [overview, quakeRefresh] = await Promise.all([loadCryptoOverviewCached(true), api.earthquakeRefresh()]);
         setCrypto(overview); setQuakes(quakeRefresh.records);
       } else {
-        api.cryptoOverview().then(setCrypto).catch((err) => setError(String(err)));
+        loadCryptoOverviewCached().then(setCrypto).catch((err) => setError(String(err)));
       }
     } catch (err) {
       setError(String(err));

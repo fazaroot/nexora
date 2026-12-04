@@ -9,9 +9,13 @@ export interface ClientErrorLog {
 }
 
 export const MAX_CLIENT_ERROR_LOGS = 50;
+export const MAX_BREADCRUMBS = 80;
+
+export interface Breadcrumb { at: string; event: string; detail: string }
 
 const LIST_KEY = 'nexora-client-error-logs';
 const LAST_KEY = 'nexora-last-client-error';
+const BREADCRUMB_KEY = 'nexora-breadcrumbs';
 
 function normalizeEntry(raw: any): ClientErrorLog | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -102,13 +106,36 @@ export function clearClientError() {
   clearClientErrors();
 }
 
-export function formatClientErrors(entries: ClientErrorLog[], panicLog?: string | null) {
+export function loadBreadcrumbs(): Breadcrumb[] {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(BREADCRUMB_KEY) ?? '[]');
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((item) => item && typeof item === 'object').map((item) => ({ at: String(item.at ?? ''), event: String(item.event ?? ''), detail: String(item.detail ?? '') })).slice(0, MAX_BREADCRUMBS);
+  } catch { return []; }
+}
+
+export function recordBreadcrumb(event: string, detail = '') {
+  const entry: Breadcrumb = { at: new Date().toISOString(), event: String(event).slice(0, 80), detail: String(detail).slice(0, 240) };
+  try { localStorage.setItem(BREADCRUMB_KEY, JSON.stringify([entry, ...loadBreadcrumbs()].slice(0, MAX_BREADCRUMBS))); } catch { /* breadcrumb must never break navigation */ }
+  return entry;
+}
+
+export function clearBreadcrumbs() {
+  try { localStorage.removeItem(BREADCRUMB_KEY); } catch { /* ignore */ }
+}
+
+export function formatClientErrors(entries: ClientErrorLog[], panicLog?: string | null, androidCrashLog?: string | null, breadcrumbs: Breadcrumb[] = []) {
   const lines = [`NEXORA log error (${entries.length} entri client, maks ${MAX_CLIENT_ERROR_LOGS})`];
   for (const entry of entries) {
     lines.push('', `[${entry.at}] ${entry.source} • ${entry.page}${entry.count ? ` • ${entry.count}x` : ''}`, entry.message);
     if (entry.stack) lines.push(entry.stack);
   }
   if (panicLog) lines.push('', '[Rust panic terakhir]', panicLog);
+  if (androidCrashLog) lines.push('', '[Android crash terakhir]', androidCrashLog);
+  if (breadcrumbs.length) {
+    lines.push('', '[Jejak terakhir sebelum crash]');
+    for (const crumb of [...breadcrumbs].reverse()) lines.push(`[${crumb.at}] ${crumb.event}${crumb.detail ? ` • ${crumb.detail}` : ''}`);
+  }
   return lines.join('\n');
 }
 

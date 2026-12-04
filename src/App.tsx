@@ -4,7 +4,7 @@ import { Bell, Bitcoin, Bot, CalendarDays, CheckSquare, Clock3, Home, Info, Menu
 import { api } from './lib/api';
 import type { AlarmItem, PageId } from './lib/types';
 import { startAlarmSound, stopAlarmSound } from './lib/alarmSound';
-import { installClientErrorCapture, loadClientErrors } from './lib/errorLog';
+import { installClientErrorCapture, loadClientErrors, recordBreadcrumb } from './lib/errorLog';
 import { expandRecurring } from './lib/utils';
 import { Logo } from './components/Logo';
 import { ErrorBoundary, Loading } from './components/ui';
@@ -56,7 +56,7 @@ export default function App() {
   const [alarmPin, setAlarmPin] = useState('');
   const [alarmPinError, setAlarmPinError] = useState('');
 
-  useEffect(() => installClientErrorCapture((entry) => { api.setSetting('client_error_logs', JSON.stringify(loadClientErrors())).catch(() => undefined); api.setSetting('last_client_error', JSON.stringify(entry)).catch(() => undefined); }), []);
+  useEffect(() => { recordBreadcrumb('app-start', page); return installClientErrorCapture((entry) => { api.setSetting('client_error_logs', JSON.stringify(loadClientErrors())).catch(() => undefined); api.setSetting('last_client_error', JSON.stringify(entry)).catch(() => undefined); }); }, []);
 
   useEffect(() => {
     api.listSettings().then((entries) => setSettings(Object.fromEntries(entries))).catch(() => undefined).finally(() => setSettingsLoaded(true));
@@ -151,8 +151,10 @@ export default function App() {
   };
 
   const navigate = (next: PageId) => {
-    if (next === 'notifications' && page !== 'notifications') setPreviousPage(page);
-    setPage(next); setMenuOpen(false); window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (next === page) { setMenuOpen(false); return; }
+    recordBreadcrumb('navigate', `${page} -> ${next}`);
+    if (next === 'notifications') setPreviousPage(page);
+    setPage(next); setMenuOpen(false); window.scrollTo({ top: 0 });
   };
   const toggleNotifications = () => {
     if (page === 'notifications') navigate(previousPage === 'notifications' ? 'dashboard' : previousPage);
@@ -194,8 +196,7 @@ export default function App() {
       </header>
 
       <main className="safe-bottom mx-auto w-full min-w-0 max-w-6xl overflow-x-hidden px-3 py-4 sm:px-4 lg:ml-72 lg:pb-8">
-        <AnimatePresence mode="wait">
-          <motion.div key={page} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: .18 }}>
+        <motion.div key={page} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: .12 }}>
             <ErrorBoundary>
               <Suspense fallback={<div className="glass p-5"><Loading label="Memuat modul" /></div>}>
                 {page === 'dashboard' && <Dashboard navigate={navigate} settings={settings} />}
@@ -213,8 +214,7 @@ export default function App() {
                 {(page === 'settings' || page === 'about') && <SettingsPage settings={settings} onSettingsChange={setSettings} onNavigateDashboard={() => navigate('dashboard')} />}
               </Suspense>
             </ErrorBoundary>
-          </motion.div>
-        </AnimatePresence>
+        </motion.div>
       </main>
 
       <nav className="bottom-nav fixed inset-x-3 z-30 grid grid-cols-5 rounded-3xl border border-[var(--border)] bg-[rgba(13,17,27,.92)] p-2 shadow-2xl backdrop-blur-xl lg:hidden">
