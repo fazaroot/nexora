@@ -1,8 +1,17 @@
-import type { ReactNode } from 'react';
+import { Component, type ReactNode } from 'react';
 import { AlertTriangle, CheckCircle2, Info, Loader2 } from 'lucide-react';
 
 export function Card({ children, className = '' }: { children: ReactNode; className?: string }) {
-  return <section className={`glass p-4 sm:p-5 ${className}`}>{children}</section>;
+  return <section className={`glass min-w-0 overflow-hidden p-4 sm:p-5 ${className}`}>{children}</section>;
+}
+
+export class ErrorBoundary extends Component<{ children: ReactNode }, { error: string }> {
+  state = { error: '' };
+  static getDerivedStateFromError(error: unknown) { return { error: String(error) }; }
+  render() {
+    if (!this.state.error) return this.props.children;
+    return <div className="glass p-5"><h2 className="text-lg font-extrabold">NEXORA mengalami error tampilan</h2><p className="muted mt-2 break-words text-sm [overflow-wrap:anywhere]">{this.state.error}</p><button className="btn btn-primary mt-4" onClick={() => window.location.reload()}>Muat ulang aplikasi</button></div>;
+  }
 }
 
 export function SectionTitle({ title, subtitle, action }: { title: string; subtitle?: string; action?: ReactNode }) {
@@ -38,11 +47,11 @@ export function Loading({ label = 'Memuat' }: { label?: string }) {
 }
 
 export function ErrorBox({ message }: { message: string }) {
-  return <div className="flex gap-2 rounded-2xl border border-[rgba(255,92,112,.35)] bg-[rgba(255,92,112,.10)] p-3 text-sm text-[#FFD7DC]"><AlertTriangle size={18} className="mt-0.5 shrink-0" /><span>{message}</span></div>;
+  return <div className="flex min-w-0 gap-2 overflow-hidden rounded-2xl border border-[rgba(255,92,112,.35)] bg-[rgba(255,92,112,.10)] p-3 text-sm text-[#FFD7DC]"><AlertTriangle size={18} className="mt-0.5 shrink-0" /><span className="min-w-0 flex-1 break-words leading-6 [overflow-wrap:anywhere]">{message}</span></div>;
 }
 
 export function SuccessBox({ message }: { message: string }) {
-  return <div className="flex gap-2 rounded-2xl border border-[rgba(54,211,153,.35)] bg-[rgba(54,211,153,.10)] p-3 text-sm text-[#D8FFE8]"><CheckCircle2 size={18} className="mt-0.5 shrink-0" /><span>{message}</span></div>;
+  return <div className="flex min-w-0 gap-2 overflow-hidden rounded-2xl border border-[rgba(54,211,153,.35)] bg-[rgba(54,211,153,.10)] p-3 text-sm text-[#D8FFE8]"><CheckCircle2 size={18} className="mt-0.5 shrink-0" /><span className="min-w-0 flex-1 break-words leading-6 [overflow-wrap:anywhere]">{message}</span></div>;
 }
 
 export function Field({ label, children }: { label: string; children: ReactNode }) {

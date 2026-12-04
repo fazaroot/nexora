@@ -1,8 +1,8 @@
 import { invoke } from '@tauri-apps/api/core';
 import type {
-  AppInfo, AuthInput, CalendarEvent, CalendarEventInput, ConnectionHistory, CryptoAlert, CryptoOverview, CryptoWatchlistItem,
+  AlarmInput, AlarmItem, AppInfo, AuthInput, CalendarEvent, CalendarEventInput, ConnectionHistory, CryptoAlert, CryptoOverview, CryptoWatchlistItem,
   DashboardWidget, EarthquakeRecord, EarthquakeRefresh, ExecOutput, IndicatorSet, Kline, LadderInput, LadderOutput, LocalCommandOutput, LocalDeviceInfo, LocalDirectory, LocalRoot, Note, NoteInput, NotificationItem, PositionSizeInput, PositionSizeOutput, TradePlanInput, TradePlanOutput,
-  BackupInfo, BiometricStatus, CveRefresh, FileTransferResult, NetworkDiagnosticResult, SftpList, SshSnippet, SshSnippetInput, SshTestResult, StorageInfo, TaskInput, TaskItem, Ticker24h, TradeJournalEntry, TradeJournalInput, VaultStatus, VpsMetrics, VpsServer, VpsServerInput, WeatherSummary, WorldClock,
+  BackupInfo, BiometricStatus, CveRefresh, FileTransferResult, NetworkDiagnosticResult, PortScanResult, SftpList, SshSnippet, SshSnippetInput, SshTestResult, StorageInfo, TaskInput, TaskItem, Ticker24h, TradeJournalEntry, TradeJournalInput, VaultStatus, VpsMetrics, VpsServer, VpsServerInput, WeatherSummary, WorldClock,
 } from './types';
 
 const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -25,6 +25,7 @@ interface FallbackState {
   events: CalendarEvent[];
   notes: Note[];
   tasks: TaskItem[];
+  alarms?: AlarmItem[];
   notifications: NotificationItem[];
   snippets?: SshSnippet[];
   tradeJournal?: TradeJournalEntry[];
@@ -44,7 +45,7 @@ function loadFallback(): FallbackState {
     watchlist: ['BTCUSDT', 'ETHUSDT', 'SOLUSDT'].map((symbol, index) => ({ id: uid(), symbol, base_asset: symbol.replace('USDT', ''), quote_asset: 'USDT', group_name: 'Main', pinned: index === 0, position: index })),
     alerts: [], earthquakes: [],
     clocks: [{ id: uid(), label: 'Jakarta', timezone: 'Asia/Jakarta', position: 0 }, { id: uid(), label: 'UTC', timezone: 'UTC', position: 1 }],
-    events: [], notes: [], tasks: [], notifications: [], snippets: [], tradeJournal: [],
+    events: [], notes: [], tasks: [], alarms: [], notifications: [], snippets: [], tradeJournal: [],
   };
   saveFallback(state);
   return state;
@@ -270,6 +271,7 @@ export const api = {
   async listEncryptedBackups(): Promise<BackupInfo[]> { return isTauri ? call('list_encrypted_backups') : []; },
   async importEncryptedBackup(path: string, password: string): Promise<BackupInfo> { if (!isTauri) throw new Error('Backup database hanya tersedia di aplikasi Tauri/Android'); return call('import_encrypted_backup', { path, password }); },
   async networkDiagnose(host: string, port: number): Promise<NetworkDiagnosticResult> { if (!isTauri) throw new Error('Diagnostik TCP/DNS hanya tersedia di aplikasi Tauri/Android'); return call('network_diagnose', { host, port }); },
+  async portScan(host: string, ports: string): Promise<PortScanResult> { if (!isTauri) throw new Error('Port scan hanya tersedia di aplikasi Tauri/Android'); return call('port_scan', { host, ports }); },
 
   async earthquakeRefresh(): Promise<EarthquakeRefresh> {
     if (isTauri) return call('earthquake_refresh');
@@ -329,6 +331,27 @@ export const api = {
     return mutate((s) => { const existing = input.id ? s.tasks.find((t) => t.id === input.id) : undefined; const task: TaskItem = { id: input.id ?? uid(), title: input.title, description: input.description, category: input.category, priority: input.priority, due_at: input.due_at, completed: input.completed, reminder_minutes: input.reminder_minutes, created_at: existing?.created_at ?? now(), updated_at: now() }; s.tasks = existing ? s.tasks.map((t) => t.id === task.id ? task : t) : [task, ...s.tasks]; return task; });
   },
   async deleteTask(taskId: string) { if (isTauri) return call('delete_task', { taskId }); mutate((s) => { s.tasks = s.tasks.filter((task) => task.id !== taskId); }); },
+  async listAlarms(): Promise<AlarmItem[]> { return isTauri ? call('list_alarms') : (loadFallback().alarms ?? []); },
+  async saveAlarm(input: AlarmInput): Promise<AlarmItem> {
+    if (isTauri) return call('save_alarm', { input });
+    return mutate((s) => { s.alarms = s.alarms ?? []; const existing = input.id ? s.alarms.find((alarm) => alarm.id === input.id) : undefined; const alarm: AlarmItem = { id: input.id ?? uid(), label: input.label, time: input.time, sound: input.sound, repeat_days: input.repeat_days, enabled: input.enabled, last_fired_date: existing?.last_fired_date ?? null, created_at: existing?.created_at ?? now(), updated_at: now() }; s.alarms = existing ? s.alarms.map((item) => item.id === alarm.id ? alarm : item) : [alarm, ...s.alarms]; return alarm; });
+  },
+  async deleteAlarm(alarmId: string) { if (isTauri) return call('delete_alarm', { alarmId }); mutate((s) => { s.alarms = (s.alarms ?? []).filter((alarm) => alarm.id !== alarmId); }); },
+  async markAlarmFired(alarmId: string, date: string) { if (isTauri) return call('mark_alarm_fired', { alarmId, date }); mutate((s) => { const alarm = (s.alarms ?? []).find((item) => item.id === alarmId); if (alarm) alarm.last_fired_date = date; }); },
+  async setAlarmPin(pin: string) {
+    if (isTauri) return call('set_alarm_pin', { pin });
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(pin));
+    const hash = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+    mutate((s) => { s.settings.alarm_pin_hash_preview = hash; });
+  },
+  async alarmPinSet(): Promise<boolean> { return isTauri ? call('alarm_pin_set') : Boolean(loadFallback().settings.alarm_pin_hash_preview); },
+  async verifyAlarmPin(pin: string): Promise<boolean> {
+    if (isTauri) return call('verify_alarm_pin', { pin });
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(pin));
+    const hash = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+    return loadFallback().settings.alarm_pin_hash_preview === hash;
+  },
+  async exitApp() { if (isTauri) return call('exit_app'); window.close(); },
   async listNotifications(): Promise<NotificationItem[]> { return isTauri ? call('list_notifications') : loadFallback().notifications; },
   async createNotification(category: string, title: string, body: string, source: string, externalId?: string): Promise<NotificationItem | null> {
     if (isTauri) return call('create_notification', { category, title, body, source, externalId: externalId ?? null });

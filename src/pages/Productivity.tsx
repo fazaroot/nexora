@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Archive, Bell, CalendarPlus, Check, Clock3, Pin, Plus, Save, Search, Trash2 } from 'lucide-react';
 import { api } from '../lib/api';
-import type { CalendarEvent, CalendarEventInput, CveRefresh, Note, NoteInput, NotificationItem, TaskInput, TaskItem, WorldClock } from '../lib/types';
+import type { AlarmItem, CalendarEvent, CalendarEventInput, CveRefresh, Note, NoteInput, NotificationItem, TaskInput, TaskItem, WorldClock } from '../lib/types';
+import { previewAlarmSound } from '../lib/alarmSound';
 import { addMinutes, expandRecurring, formatDateTime, renderMarkdown, toLocalInputValue } from '../lib/utils';
 import { Card, EmptyState, ErrorBox, Field, Loading, SectionTitle, StatusPill, SuccessBox } from '../components/ui';
 
@@ -49,6 +50,7 @@ export function TimePage() {
           <div className="flex items-end"><button className="btn btn-primary" onClick={async () => { await api.saveWorldClock(label || timezone, timezone); setLabel(''); setClocks(await api.listWorldClocks()); }}><Plus size={16} /> Simpan</button></div>
         </div>
       </Card>
+      <AlarmManager />
       <Card>
         <SectionTitle title="Konversi Waktu" subtitle="Konversi tampilan antar timezone untuk instant yang sama." />
         <div className="grid gap-3 md:grid-cols-3">
@@ -60,6 +62,22 @@ export function TimePage() {
       </Card>
     </div>
   );
+}
+
+function AlarmManager() {
+  const [alarms, setAlarms] = useState<AlarmItem[]>([]);
+  const [label, setLabel] = useState('Bangun');
+  const [time, setTime] = useState('05:30');
+  const [sound, setSound] = useState('digital');
+  const [repeatDays, setRepeatDays] = useState('daily');
+  const [pin, setPin] = useState('');
+  const [pinSet, setPinSet] = useState(false);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+  const load = async () => { setAlarms(await api.listAlarms()); setPinSet(await api.alarmPinSet()); };
+  useEffect(() => { load().catch((err) => setError(String(err))); }, []);
+  const run = async (fn: () => Promise<void>) => { setError(''); setMessage(''); try { await fn(); } catch (err) { setError(String(err)); } };
+  return <Card><SectionTitle title="Alarm PIN" subtitle="Alarm berbunyi saat aplikasi berjalan. Suara dibuat lokal dengan pola nada pilihan; alarm hanya bisa dimatikan setelah PIN benar. Alarm background exact di HyperOS belum diklaim." />{error && <ErrorBox message={error} />}{message && <SuccessBox message={message} />}<div className="grid gap-3 md:grid-cols-2"><Field label={pinSet ? 'Ganti PIN alarm (4-12 digit)' : 'Buat PIN alarm (4-12 digit)'}><input className="input" inputMode="numeric" type="password" value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 12))} placeholder="••••" /></Field><div className="flex items-end"><button className="btn btn-primary" disabled={pin.length < 4} onClick={() => run(async () => { await api.setAlarmPin(pin); setPin(''); setMessage('PIN alarm disimpan sebagai hash.'); await load(); })}>Simpan PIN</button></div></div><div className="mt-4 grid gap-3 md:grid-cols-4"><Field label="Label"><input className="input" value={label} onChange={(e) => setLabel(e.target.value)} /></Field><Field label="Jam"><input className="input" type="time" value={time} onChange={(e) => setTime(e.target.value)} /></Field><Field label="Suara"><select className="input" value={sound} onChange={(e) => setSound(e.target.value)}><option value="digital">Digital</option><option value="bell">Bell</option><option value="siren">Siren</option><option value="soft">Soft</option></select></Field><Field label="Ulang"><select className="input" value={repeatDays} onChange={(e) => setRepeatDays(e.target.value)}><option value="daily">Setiap hari</option><option value="1,2,3,4,5">Senin-Jumat</option><option value="0,6">Akhir pekan</option></select></Field></div><div className="mt-3 flex flex-wrap gap-2"><button className="btn" onClick={() => previewAlarmSound(sound)}>Tes suara</button><button className="btn btn-primary" onClick={() => run(async () => { if (!pinSet) throw new Error('Buat PIN alarm dulu sebelum menyimpan alarm.'); await api.saveAlarm({ label, time, sound, repeat_days: repeatDays, enabled: true }); setMessage('Alarm disimpan.'); await load(); })}><Plus size={16} /> Tambah alarm</button></div><div className="mt-4 space-y-2">{alarms.map((alarm) => <div key={alarm.id} className="glass-soft flex flex-wrap items-center justify-between gap-3 p-3"><span><strong>{alarm.time} • {alarm.label}</strong><span className="muted block text-xs">{alarm.sound} • {alarm.repeat_days === 'daily' ? 'setiap hari' : alarm.repeat_days} • {alarm.enabled ? 'aktif' : 'nonaktif'}</span></span><span className="flex gap-2"><button className="btn" onClick={() => run(async () => { await api.saveAlarm({ id: alarm.id, label: alarm.label, time: alarm.time, sound: alarm.sound, repeat_days: alarm.repeat_days, enabled: !alarm.enabled }); await load(); })}>{alarm.enabled ? 'Nonaktifkan' : 'Aktifkan'}</button><button className="btn !px-2" onClick={() => run(async () => { await api.deleteAlarm(alarm.id); await load(); })}><Trash2 size={15} /></button></span></div>)}{!alarms.length && <EmptyState title="Belum ada alarm" body="Buat PIN dulu, lalu tambah alarm dengan suara pilihan." />}</div></Card>;
 }
 
 function AnalogClock({ date }: { date: Date }) {

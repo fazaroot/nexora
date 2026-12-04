@@ -98,6 +98,11 @@ export function SettingsPage({ settings, onSettingsChange, onNavigateDashboard }
       </Card>
 
       <Card>
+        <SectionTitle title="Exit Tools" subtitle="Keluar dari aplikasi secara bersih. Data SQLite lokal tetap tersimpan." />
+        <button className="btn btn-primary" onClick={async () => { if (window.confirm('Keluar dari NEXORA sekarang?')) await api.exitApp(); }}>Keluar aplikasi</button>
+      </Card>
+
+      <Card>
         <div className="flex items-center gap-4"><Logo size={64} /><div><h2 className="text-2xl font-black">NEXORA</h2><p className="brand-signature mt-1 text-sm">Faza X Maulana</p><p className="muted">{info?.tagline ?? 'Your Personal Digital Command Center'}</p><p className="faint text-sm">Versi {info?.version ?? '0.1.1'} • {api.isTauri ? 'Tauri Android runtime' : 'Browser preview'}</p></div></div>
         <div className="mt-4 flex flex-wrap gap-2"><StatusPill tone="info">Rust core</StatusPill><StatusPill tone="info">SQLite offline-first</StatusPill><StatusPill tone="success">BMKG credited</StatusPill><StatusPill tone="warning">Device test required</StatusPill></div>
         <p className="muted mt-4 text-sm">NEXORA adalah Personal Command Center dari Faza X Maulana untuk mengelola Saku VPS dan HP ini, memantau crypto dan gempa BMKG, mengatur jadwal/catatan/tugas, serta memakai utilitas harian. Crypto hanya informasi pasar; VPS memakai SSH nyata dengan verifikasi host key; mode HP lokal berjalan dalam sandbox aplikasi, bukan root.</p>

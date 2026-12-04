@@ -15,7 +15,7 @@ export function CryptoPage() {
   const [compareKlines, setCompareKlines] = useState<Kline[]>([]);
   const [indicators, setIndicators] = useState<IndicatorSet | null>(null);
   const [interval, setIntervalValue] = useState('1h');
-  const [chartMode, setChartMode] = useState<'line' | 'candle'>('candle');
+  const [chartMode, setChartMode] = useState<'line' | 'candle'>('line');
   const [showVolume, setShowVolume] = useState(true);
   const [showMa, setShowMa] = useState(true);
   const [showBollinger, setShowBollinger] = useState(false);
@@ -48,11 +48,13 @@ export function CryptoPage() {
   const [alertKind, setAlertKind] = useState('above');
   const [alertThreshold, setAlertThreshold] = useState('');
   const [live, setLive] = useState<{ price: number; change: number; at: number } | null>(null);
+  const [livePoints, setLivePoints] = useState<{ price: number; at: number }[]>([]);
   const [wsStatus, setWsStatus] = useState('menghubungkan');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const reconnectRef = useRef(0);
+  const lastTickRef = useRef(0);
 
   const tickerMap = useMemo(() => new Map(overview?.tickers.map((ticker) => [ticker.symbol, ticker]) ?? []), [overview]);
   const selectedTicker: Ticker24h | undefined = tickerMap.get(selectedSymbol);
@@ -82,6 +84,7 @@ export function CryptoPage() {
         compare && selectedSymbol !== 'BTCUSDT' ? api.cryptoKlines('BTCUSDT', interval, 120) : Promise.resolve([]),
       ]);
       setKlines(series); setCompareKlines(compareSeries);
+      setLivePoints(series.slice(-80).map((kline) => ({ price: kline.close, at: kline.open_time })));
       setIndicators(await api.cryptoIndicators(series));
     } catch (err) { setError(String(err)); }
   };
@@ -93,6 +96,7 @@ export function CryptoPage() {
     let closed = false;
     let socket: WebSocket | null = null;
     let timer: number | undefined;
+    setLive(null);
     const connect = () => {
       if (closed) return;
       setWsStatus('menghubungkan');
@@ -100,9 +104,17 @@ export function CryptoPage() {
       socket.onopen = () => { reconnectRef.current = 0; setWsStatus('live'); };
       socket.onmessage = (event) => {
         try {
+          if (document.hidden) return;
+          const now = Date.now();
+          if (now - lastTickRef.current < 1000) return;
+          lastTickRef.current = now;
           const data = JSON.parse(event.data);
           const price = Number(data.c); const open = Number(data.o);
-          if (Number.isFinite(price)) setLive({ price, change: open ? ((price - open) / open) * 100 : 0, at: Date.now() });
+          if (Number.isFinite(price)) {
+            setLive({ price, change: open ? ((price - open) / open) * 100 : 0, at: now });
+            setLivePoints((current) => [...current.slice(-119), { price, at: now }]);
+            setKlines((current) => current.length ? current.map((kline, index) => index === current.length - 1 ? { ...kline, close: price, high: Math.max(kline.high, price), low: Math.min(kline.low, price) } : kline) : current);
+          }
         } catch { /* ignore malformed tick */ }
       };
       socket.onclose = () => {
@@ -218,7 +230,7 @@ export function CryptoPage() {
           <label className="chip"><input type="checkbox" checked={showFib} onChange={(e) => setShowFib(e.target.checked)} /> Fibonacci</label>
           <label className="chip"><input type="checkbox" checked={showSr} onChange={(e) => setShowSr(e.target.checked)} /> Support/Resistance</label>
         </div>}
-        <div className="mt-4">{chartMode === 'line' ? <LineChart klines={klines} compare={compare ? compareKlines : undefined} /> : <CandleChart klines={klines} levels={{ entry: Number(entryPrice) || currentPrice, takeProfit: Number(tpPrice) || null, stopLoss: Number(slPrice) || null, liquidation: tradePlan?.liquidation_price, breakEven: tradePlan?.break_even_price }} showVolume={showVolume} showMovingAverages={showMa} showBollinger={showBollinger} showFibonacci={showFib} showSupportResistance={showSr} />}</div>
+        <div className="mt-4">{chartMode === 'line' ? <LineChart klines={klines} compare={compare ? compareKlines : undefined} livePoints={livePoints} /> : <CandleChart klines={klines} levels={{ entry: Number(entryPrice) || currentPrice, takeProfit: Number(tpPrice) || null, stopLoss: Number(slPrice) || null, liquidation: tradePlan?.liquidation_price, breakEven: tradePlan?.break_even_price }} showVolume={showVolume} showMovingAverages={showMa} showBollinger={showBollinger} showFibonacci={showFib} showSupportResistance={showSr} />}</div>
         {indicators && <div className="mt-4 grid gap-3 md:grid-cols-4">
           <Metric label="SMA 20 (calc)" value={formatUsd(indicators.sma_20)} />
           <Metric label="EMA 20 (calc)" value={formatUsd(indicators.ema_20)} />

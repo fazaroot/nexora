@@ -453,6 +453,61 @@ impl Store {
         Ok(())
     }
 
+    pub fn list_alarms(&self) -> Result<Vec<AlarmItem>> {
+        let mut stmt = self.conn.prepare("SELECT id,label,time,sound,repeat_days,enabled,last_fired_date,created_at,updated_at FROM alarms ORDER BY time, created_at")?;
+        let rows = stmt.query_map([], map_alarm)?;
+        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+
+    pub fn save_alarm(&mut self, input: AlarmInput) -> Result<AlarmItem> {
+        let label = required(&input.label, "label")?;
+        let time = required(&input.time, "time")?;
+        let parts: Vec<&str> = time.split(':').collect();
+        if parts.len() != 2 || parts[0].parse::<u32>().map(|v| v > 23).unwrap_or(true) || parts[1].parse::<u32>().map(|v| v > 59).unwrap_or(true) {
+            return Err(NexoraError::Validation("alarm time must use HH:MM".to_string()));
+        }
+        let sound = match input.sound.as_str() { "digital" | "bell" | "siren" | "soft" => input.sound.clone(), _ => return Err(NexoraError::Validation("unsupported alarm sound".to_string())) };
+        let alarm_id = input.id.clone().unwrap_or_else(id);
+        let timestamp = now();
+        self.conn.execute(
+            "INSERT INTO alarms(id,label,time,sound,repeat_days,enabled,last_fired_date,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,NULL,?7,?7) ON CONFLICT(id) DO UPDATE SET label=excluded.label,time=excluded.time,sound=excluded.sound,repeat_days=excluded.repeat_days,enabled=excluded.enabled,updated_at=excluded.updated_at",
+            params![alarm_id, label, time, sound, input.repeat_days, input.enabled as i64, timestamp],
+        )?;
+        self.list_alarms()?.into_iter().find(|alarm| alarm.id == alarm_id).ok_or_else(|| NexoraError::NotFound("alarm".to_string()))
+    }
+
+    pub fn delete_alarm(&mut self, alarm_id: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM alarms WHERE id=?1", params![alarm_id])?;
+        Ok(())
+    }
+
+    pub fn mark_alarm_fired(&mut self, alarm_id: &str, date: &str) -> Result<()> {
+        self.conn.execute("UPDATE alarms SET last_fired_date=?1, updated_at=?2 WHERE id=?3", params![date, now(), alarm_id])?;
+        Ok(())
+    }
+
+    pub fn set_alarm_pin(&mut self, pin: &str) -> Result<()> {
+        let pin = pin.trim();
+        if pin.len() < 4 || pin.len() > 12 || !pin.chars().all(|c| c.is_ascii_digit()) {
+            return Err(NexoraError::Validation("alarm PIN must be 4-12 digits".to_string()));
+        }
+        let salt = id();
+        let hash = alarm_pin_hash(&salt, pin);
+        self.set_setting("alarm_pin_salt", &salt)?;
+        self.set_setting("alarm_pin_hash", &hash)?;
+        Ok(())
+    }
+
+    pub fn alarm_pin_set(&self) -> Result<bool> {
+        Ok(self.get_setting("alarm_pin_hash")?.is_some())
+    }
+
+    pub fn verify_alarm_pin(&self, pin: &str) -> Result<bool> {
+        let Some(salt) = self.get_setting("alarm_pin_salt")? else { return Ok(false) };
+        let Some(hash) = self.get_setting("alarm_pin_hash")? else { return Ok(false) };
+        Ok(alarm_pin_hash(&salt, pin.trim()) == hash)
+    }
+
     pub fn create_notification(&mut self, category: &str, title: &str, body: &str, source: &str, external_id: Option<&str>) -> Result<Option<NotificationItem>> {
         let dedupe_key = crate::notifications::dedupe_key(category, source, external_id, title);
         let notification_id = id();
@@ -595,6 +650,19 @@ fn map_trade_journal(row: &Row<'_>) -> rusqlite::Result<TradeJournalEntry> {
     Ok(TradeJournalEntry { id: row.get(0)?, symbol: row.get(1)?, mode: row.get(2)?, side: row.get(3)?, margin_usdt: row.get(4)?, entry_price: row.get(5)?, take_profit_price: row.get(6)?, stop_loss_price: row.get(7)?, leverage: row.get(8)?, quantity: row.get(9)?, risk_reward: row.get(10)?, reason: row.get(11)?, outcome: row.get(12)?, pnl_usdt: row.get(13)?, created_at: row.get(14)?, updated_at: row.get(15)? })
 }
 
+fn alarm_pin_hash(salt: &str, pin: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(salt.as_bytes());
+    hasher.update(b":");
+    hasher.update(pin.as_bytes());
+    format!("{:x}", hasher.finalize())
+}
+
+fn map_alarm(row: &Row<'_>) -> rusqlite::Result<AlarmItem> {
+    Ok(AlarmItem { id: row.get(0)?, label: row.get(1)?, time: row.get(2)?, sound: row.get(3)?, repeat_days: row.get(4)?, enabled: row.get::<_, i64>(5)? != 0, last_fired_date: row.get(6)?, created_at: row.get(7)?, updated_at: row.get(8)? })
+}
+
 fn map_task(row: &Row<'_>) -> rusqlite::Result<TaskItem> {
     Ok(TaskItem { id: row.get(0)?, title: row.get(1)?, description: row.get(2)?, category: row.get(3)?, priority: row.get(4)?, due_at: row.get(5)?, completed: row.get::<_, i64>(6)? != 0, reminder_minutes: row.get(7)?, created_at: row.get(8)?, updated_at: row.get(9)? })
 }
@@ -615,6 +683,12 @@ mod tests {
         let second = store.create_notification("earthquake", "Gempa", "M5", "BMKG", Some("event-1")).unwrap();
         assert!(first.is_some());
         assert!(second.is_none());
+        let alarm = store.save_alarm(AlarmInput { id: None, label: "Bangun".into(), time: "05:30".into(), sound: "bell".into(), repeat_days: "daily".into(), enabled: true }).unwrap();
+        assert_eq!(store.list_alarms().unwrap()[0].id, alarm.id);
+        store.set_alarm_pin("1234").unwrap();
+        assert!(store.alarm_pin_set().unwrap());
+        assert!(store.verify_alarm_pin("1234").unwrap());
+        assert!(!store.verify_alarm_pin("9999").unwrap());
     }
 
     #[test]

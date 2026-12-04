@@ -28,6 +28,8 @@
 ## Known hardening gaps
 
 - Android Keystore biometric unlock is implemented in v0.1.5 but still requires POCO M6 verification for prompt behavior, enrollment invalidation, and HyperOS lifecycle behavior before it is claimed as device-proven.
+- Alarm PINs are stored as a salted SHA-256 hash in local settings, never as plaintext. The ringing alarm stop action verifies the PIN before marking the alarm fired.
+- Port Scan is a TCP connect scan for hosts the user owns or is authorized to test; it does not bundle or execute the nmap binary.
 - Full `.nexora` backups are encrypted with a user backup password, but the archive still contains the encrypted vault blobs from SQLite; protect the backup password and file.
 
 ## Local phone mode

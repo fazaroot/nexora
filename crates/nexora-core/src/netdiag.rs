@@ -11,6 +11,25 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Serialize)]
+pub struct PortScanPort {
+    pub port: u16,
+    pub state: String,
+    pub service: String,
+    pub latency_ms: Option<u128>,
+    pub banner: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PortScanResult {
+    pub host: String,
+    pub ip: String,
+    pub ports: Vec<PortScanPort>,
+    pub open_count: usize,
+    pub note: String,
+    pub scanned_at: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct NetworkDiagnosticResult {
     pub target: String,
     pub dns_addresses: Vec<String>,
@@ -183,6 +202,91 @@ async fn tls_probe(host: &str, port: u16) -> (Option<bool>, Option<CertificateIn
     }
 }
 
+fn service_name(port: u16) -> &'static str {
+    match port {
+        21 => "ftp", 22 => "ssh", 23 => "telnet", 25 => "smtp", 53 => "dns", 80 => "http", 110 => "pop3", 143 => "imap", 443 => "https", 465 => "smtps", 587 => "submission", 993 => "imaps", 995 => "pop3s", 1723 => "pptp", 3000 => "http-alt", 3306 => "mysql", 3389 => "rdp", 5432 => "postgresql", 5900 => "vnc", 6379 => "redis", 8000 => "http-alt", 8080 => "http-proxy", 8443 => "https-alt", 9000 => "http-alt", 27017 => "mongodb", _ => "unknown",
+    }
+}
+
+pub fn parse_ports(spec: &str) -> Result<Vec<u16>> {
+    let trimmed = spec.trim().to_lowercase();
+    if trimmed.is_empty() || trimmed == "common" {
+        return Ok(vec![21, 22, 23, 25, 53, 80, 110, 143, 443, 465, 587, 993, 995, 1723, 3000, 3306, 3389, 5432, 5900, 6379, 8000, 8080, 8443, 9000, 27017]);
+    }
+    let mut ports = Vec::new();
+    for part in trimmed.split(',') {
+        let part = part.trim();
+        if part.is_empty() { continue; }
+        if let Some((start, end)) = part.split_once('-') {
+            let start: u16 = start.trim().parse().map_err(|_| NexoraError::Validation(format!("invalid port range: {part}")))?;
+            let end: u16 = end.trim().parse().map_err(|_| NexoraError::Validation(format!("invalid port range: {part}")))?;
+            if start == 0 || end < start || end as usize - start as usize > 255 { return Err(NexoraError::Validation("port range must be within 1-65535 and at most 256 ports".to_string())); }
+            ports.extend(start..=end);
+        } else {
+            let port: u16 = part.parse().map_err(|_| NexoraError::Validation(format!("invalid port: {part}")))?;
+            if port == 0 { return Err(NexoraError::Validation("port must be 1-65535".to_string())); }
+            ports.push(port);
+        }
+    }
+    ports.sort_unstable();
+    ports.dedup();
+    if ports.is_empty() { return Err(NexoraError::Validation("at least one port is required".to_string())); }
+    if ports.len() > 256 { return Err(NexoraError::Validation("scan is limited to 256 ports".to_string())); }
+    Ok(ports)
+}
+
+fn clean_banner(bytes: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(bytes);
+    let cleaned: String = text.chars().filter(|c| !c.is_control() || *c == '\n').collect();
+    let cleaned = cleaned.trim().replace('\n', " ");
+    if cleaned.is_empty() { None } else { Some(cleaned.chars().take(120).collect()) }
+}
+
+async fn scan_one_port(ip: std::net::IpAddr, port: u16) -> PortScanPort {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let started = Instant::now();
+    match tokio::time::timeout(Duration::from_millis(900), tokio::net::TcpStream::connect((ip, port))).await {
+        Ok(Ok(mut stream)) => {
+            let latency = started.elapsed().as_millis();
+            if [80, 8000, 8080, 9000, 3000].contains(&port) {
+                let _ = stream.write_all(b"HEAD / HTTP/1.0\r\nHost: nexora\r\n\r\n").await;
+            }
+            let mut buffer = [0u8; 160];
+            let banner = match tokio::time::timeout(Duration::from_millis(350), stream.read(&mut buffer)).await {
+                Ok(Ok(read)) if read > 0 => clean_banner(&buffer[..read]),
+                _ => None,
+            };
+            PortScanPort { port, state: "open".to_string(), service: service_name(port).to_string(), latency_ms: Some(latency), banner }
+        }
+        Ok(Err(_)) => PortScanPort { port, state: "closed".to_string(), service: service_name(port).to_string(), latency_ms: None, banner: None },
+        Err(_) => PortScanPort { port, state: "filtered/timeout".to_string(), service: service_name(port).to_string(), latency_ms: None, banner: None },
+    }
+}
+
+pub async fn port_scan(host: &str, ports_spec: &str) -> Result<PortScanResult> {
+    let host = normalize_host(host)?;
+    let ports = parse_ports(ports_spec)?;
+    let ip = format!("{host}:80").to_socket_addrs().map_err(|err| NexoraError::Network(format!("DNS lookup failed for {host}: {err}")))?.next().map(|addr| addr.ip()).ok_or_else(|| NexoraError::Network(format!("DNS lookup returned no address for {host}")))?;
+    let mut join_set = tokio::task::JoinSet::new();
+    for port in ports {
+        join_set.spawn(scan_one_port(ip, port));
+    }
+    let mut results = Vec::new();
+    while let Some(result) = join_set.join_next().await {
+        if let Ok(port_result) = result { results.push(port_result); }
+    }
+    results.sort_by_key(|item| item.port);
+    let open_count = results.iter().filter(|item| item.state == "open").count();
+    Ok(PortScanResult {
+        host,
+        ip: ip.to_string(),
+        ports: results,
+        open_count,
+        note: "TCP connect scan gaya nmap dari Rust; binary nmap tidak dibundel karena batas eksekusi Android non-root. Gunakan hanya pada host milikmu/izin.".to_string(),
+        scanned_at: Utc::now().to_rfc3339(),
+    })
+}
+
 pub async fn diagnose(host: &str, port: u16) -> Result<NetworkDiagnosticResult> {
     let host = normalize_host(host)?;
     let port = if port == 0 { 443 } else { port };
@@ -205,7 +309,7 @@ pub async fn diagnose(host: &str, port: u16) -> Result<NetworkDiagnosticResult> 
         tls_verified = verified;
         cert_info = info;
         cert_error = error;
-        let client = reqwest::Client::builder().timeout(Duration::from_secs(8)).user_agent("NEXORA/0.1.5").build()?;
+        let client = reqwest::Client::builder().timeout(Duration::from_secs(8)).user_agent("NEXORA/0.1.6").build()?;
         match client.head(format!("https://{host}/")).send().await {
             Ok(response) => {
                 http_status = Some(response.status().as_u16());
@@ -259,6 +363,14 @@ mod tests {
         assert!(!info.subject.is_empty());
         assert!(info.days_remaining > 0);
         assert!(info.not_after.contains('T'));
+    }
+
+    #[test]
+    fn parses_port_scan_specs() {
+        assert_eq!(parse_ports("22,80,443").unwrap(), vec![22, 80, 443]);
+        assert_eq!(parse_ports("8000-8002").unwrap(), vec![8000, 8001, 8002]);
+        assert!(parse_ports("0").is_err());
+        assert_eq!(service_name(443), "https");
     }
 
     #[test]

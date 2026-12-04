@@ -525,6 +525,44 @@ fn delete_alert(state: State<AppState>, alert_id: String) -> CmdResult<()> {
     state.store.lock().map_err(|e| e.to_string())?.delete_alert(&alert_id).map_err(|e| e.to_string())
 }
 
+fn cache_age_seconds(fetched_at: &str) -> Option<i64> {
+    let fetched = chrono::DateTime::parse_from_rfc3339(fetched_at).ok()?;
+    Some(chrono::Utc::now().timestamp() - fetched.timestamp())
+}
+
+fn cached_global_market(state: &State<AppState>, max_age_seconds: Option<i64>) -> Option<crypto::GlobalMarket> {
+    let store = state.store.lock().ok()?;
+    let cache = store.cache_get("coingecko:global").ok()??;
+    if let Some(max_age) = max_age_seconds {
+        if cache_age_seconds(&cache.fetched_at).map(|age| age > max_age).unwrap_or(true) { return None; }
+    }
+    let mut value = serde_json::from_str::<crypto::GlobalMarket>(&cache.payload).ok()?;
+    value.source = format!("Cached CoinGecko data from {}", cache.fetched_at);
+    Some(value)
+}
+
+fn cached_market_caps(state: &State<AppState>, max_age_seconds: Option<i64>) -> Option<Vec<crypto::MarketCapAsset>> {
+    let store = state.store.lock().ok()?;
+    let cache = store.cache_get("coingecko:markets").ok()??;
+    if let Some(max_age) = max_age_seconds {
+        if cache_age_seconds(&cache.fetched_at).map(|age| age > max_age).unwrap_or(true) { return None; }
+    }
+    let mut values = serde_json::from_str::<Vec<crypto::MarketCapAsset>>(&cache.payload).ok()?;
+    for value in &mut values { value.source = format!("Cached CoinGecko data from {}", cache.fetched_at); }
+    Some(values)
+}
+
+fn provider_error_message(provider: &str, error: &NexoraError, used_cache: bool) -> String {
+    let text = error.to_string();
+    if text.contains("rate limited") {
+        if used_cache { format!("{provider} rate limited; memakai cache terakhir") } else { format!("{provider} rate limited; coba lagi beberapa menit") }
+    } else if used_cache {
+        format!("{provider} tidak tersedia; memakai cache terakhir")
+    } else {
+        format!("{provider} tidak tersedia")
+    }
+}
+
 #[tauri::command]
 async fn crypto_overview(state: State<'_, AppState>) -> CmdResult<CryptoOverview> {
     let symbols = {
@@ -558,8 +596,36 @@ async fn crypto_overview(state: State<'_, AppState>) -> CmdResult<CryptoOverview
             }
         }
     }
-    let global = match crypto::fetch_global_market().await { Ok(value) => Some(value), Err(error) => { errors.push(format!("CoinGecko global: {error}")); None } };
-    let market_caps = match crypto::fetch_market_caps().await { Ok(value) => value, Err(error) => { errors.push(format!("CoinGecko markets: {error}")); Vec::new() } };
+    let global = if let Some(cached) = cached_global_market(&state, Some(300)) {
+        Some(cached)
+    } else {
+        match crypto::fetch_global_market().await {
+            Ok(value) => {
+                if let Ok(mut store) = state.store.lock() { let _ = store.cache_put("coingecko:global", "coingecko", &serde_json::to_string(&value).unwrap_or_default()); }
+                Some(value)
+            }
+            Err(error) => {
+                let cached = cached_global_market(&state, None);
+                errors.push(provider_error_message("CoinGecko global", &error, cached.is_some()));
+                cached
+            }
+        }
+    };
+    let market_caps = if let Some(cached) = cached_market_caps(&state, Some(300)) {
+        cached
+    } else {
+        match crypto::fetch_market_caps().await {
+            Ok(value) => {
+                if let Ok(mut store) = state.store.lock() { let _ = store.cache_put("coingecko:markets", "coingecko", &serde_json::to_string(&value).unwrap_or_default()); }
+                value
+            }
+            Err(error) => {
+                let cached = cached_market_caps(&state, None);
+                errors.push(provider_error_message("CoinGecko markets", &error, cached.is_some()));
+                cached.unwrap_or_default()
+            }
+        }
+    };
     evaluate_alerts(&state, &tickers);
     Ok(CryptoOverview { tickers, global, market_caps, errors })
 }
@@ -662,6 +728,11 @@ async fn network_diagnose(host: String, port: u16) -> CmdResult<netdiag::Network
 }
 
 #[tauri::command]
+async fn port_scan(host: String, ports: String) -> CmdResult<netdiag::PortScanResult> {
+    netdiag::port_scan(&host, &ports).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn earthquake_refresh(state: State<'_, AppState>) -> CmdResult<EarthquakeRefresh> {
     let (records, raw, errors) = earthquake::fetch_all_bmkg().await.map_err(|e| e.to_string())?;
     let (inserted, notifications_created, stored) = {
@@ -760,6 +831,46 @@ fn delete_task(state: State<AppState>, task_id: String) -> CmdResult<()> {
 }
 
 #[tauri::command]
+fn list_alarms(state: State<AppState>) -> CmdResult<Vec<AlarmItem>> {
+    state.store.lock().map_err(|e| e.to_string())?.list_alarms().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_alarm(state: State<AppState>, input: AlarmInput) -> CmdResult<AlarmItem> {
+    state.store.lock().map_err(|e| e.to_string())?.save_alarm(input).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_alarm(state: State<AppState>, alarm_id: String) -> CmdResult<()> {
+    state.store.lock().map_err(|e| e.to_string())?.delete_alarm(&alarm_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn mark_alarm_fired(state: State<AppState>, alarm_id: String, date: String) -> CmdResult<()> {
+    state.store.lock().map_err(|e| e.to_string())?.mark_alarm_fired(&alarm_id, &date).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_alarm_pin(state: State<AppState>, pin: String) -> CmdResult<()> {
+    state.store.lock().map_err(|e| e.to_string())?.set_alarm_pin(&pin).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn alarm_pin_set(state: State<AppState>) -> CmdResult<bool> {
+    state.store.lock().map_err(|e| e.to_string())?.alarm_pin_set().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn verify_alarm_pin(state: State<AppState>, pin: String) -> CmdResult<bool> {
+    state.store.lock().map_err(|e| e.to_string())?.verify_alarm_pin(&pin).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn exit_app(app: tauri::AppHandle) {
+    app.exit(0);
+}
+
+#[tauri::command]
 fn list_notifications(state: State<AppState>) -> CmdResult<Vec<NotificationItem>> {
     state.store.lock().map_err(|e| e.to_string())?.list_notifications().map_err(|e| e.to_string())
 }
@@ -795,10 +906,10 @@ pub fn run() {
             list_vps_servers, save_vps_server, delete_vps_server, vps_connection_history, vault_status, vault_setup, vault_unlock, vault_lock, biometric_status, biometric_enable, biometric_unlock, biometric_disable, save_vps_secret, delete_vps_secret,
             vps_test_connection, vps_metrics, vps_tool, list_ssh_snippets, save_ssh_snippet, delete_ssh_snippet, vps_cron_get, vps_cron_set, sftp_list, sftp_download, sftp_upload, ssh_open_session, ssh_send_input, ssh_poll_output, ssh_close_session, classify_command,
             local_device_info, local_roots_command, local_list_directory, local_create_directory, local_rename_entry, local_delete_entry, local_read_text, local_run_command,
-            list_watchlist, add_watchlist, update_watchlist, delete_watchlist, list_alerts, save_alert, delete_alert, crypto_overview, crypto_ticker, crypto_klines, crypto_indicators, crypto_trade_plan, crypto_position_size, crypto_ladder, list_trade_journal, save_trade_journal, delete_trade_journal, cve_refresh, export_encrypted_backup, list_encrypted_backups, import_encrypted_backup, network_diagnose,
+            list_watchlist, add_watchlist, update_watchlist, delete_watchlist, list_alerts, save_alert, delete_alert, crypto_overview, crypto_ticker, crypto_klines, crypto_indicators, crypto_trade_plan, crypto_position_size, crypto_ladder, list_trade_journal, save_trade_journal, delete_trade_journal, cve_refresh, export_encrypted_backup, list_encrypted_backups, import_encrypted_backup, network_diagnose, port_scan,
             earthquake_refresh, list_earthquakes, earthquake_distance, weather_fetch,
             list_world_clocks, save_world_clock, delete_world_clock, convert_time,
-            list_events, save_event, delete_event, list_notes, save_note, delete_note, list_tasks, save_task, delete_task,
+            list_events, save_event, delete_event, list_notes, save_note, delete_note, list_tasks, save_task, delete_task, list_alarms, save_alarm, delete_alarm, mark_alarm_fired, set_alarm_pin, alarm_pin_set, verify_alarm_pin, exit_app,
             list_notifications, create_notification, mark_notification_read, clear_notifications
         ])
         .run(tauri::generate_context!())

@@ -257,10 +257,10 @@ async fn get_json(url: String) -> Result<Value> {
     let response = client()?.get(&url).send().await?;
     let status = response.status();
     if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
-        return Err(NexoraError::RateLimited(format!("{url} returned HTTP 429")));
+        return Err(NexoraError::RateLimited("HTTP 429".to_string()));
     }
     if !status.is_success() {
-        return Err(NexoraError::Network(format!("{url} returned HTTP {status}")));
+        return Err(NexoraError::Network(format!("HTTP {status}")));
     }
     Ok(response.json::<Value>().await?)
 }

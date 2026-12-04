@@ -1,17 +1,24 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Bell, Bitcoin, CalendarDays, CheckSquare, Clock3, Home, Info, Menu, NotebookPen, Server, Settings, Sparkles, Waves, Wrench, X } from 'lucide-react';
 import { api } from './lib/api';
-import type { PageId } from './lib/types';
+import type { AlarmItem, PageId } from './lib/types';
+import { startAlarmSound, stopAlarmSound } from './lib/alarmSound';
 import { expandRecurring } from './lib/utils';
 import { Logo } from './components/Logo';
-import { Dashboard } from './pages/Dashboard';
-import { VpsPage } from './pages/Vps';
-import { CryptoPage } from './pages/Crypto';
-import { EarthquakePage } from './pages/Earthquake';
-import { CalendarPage, NotesPage, NotificationsPage, TasksPage, TimePage } from './pages/Productivity';
-import { UtilitiesPage } from './pages/Utilities';
-import { SettingsPage } from './pages/Settings';
+import { ErrorBoundary, Loading } from './components/ui';
+
+const Dashboard = lazy(() => import('./pages/Dashboard').then((module) => ({ default: module.Dashboard })));
+const VpsPage = lazy(() => import('./pages/Vps').then((module) => ({ default: module.VpsPage })));
+const CryptoPage = lazy(() => import('./pages/Crypto').then((module) => ({ default: module.CryptoPage })));
+const EarthquakePage = lazy(() => import('./pages/Earthquake').then((module) => ({ default: module.EarthquakePage })));
+const TimePage = lazy(() => import('./pages/Productivity').then((module) => ({ default: module.TimePage })));
+const CalendarPage = lazy(() => import('./pages/Productivity').then((module) => ({ default: module.CalendarPage })));
+const NotesPage = lazy(() => import('./pages/Productivity').then((module) => ({ default: module.NotesPage })));
+const TasksPage = lazy(() => import('./pages/Productivity').then((module) => ({ default: module.TasksPage })));
+const NotificationsPage = lazy(() => import('./pages/Productivity').then((module) => ({ default: module.NotificationsPage })));
+const UtilitiesPage = lazy(() => import('./pages/Utilities').then((module) => ({ default: module.UtilitiesPage })));
+const SettingsPage = lazy(() => import('./pages/Settings').then((module) => ({ default: module.SettingsPage })));
 
 const navItems: { id: PageId; label: string; icon: typeof Home }[] = [
   { id: 'dashboard', label: 'Dashboard', icon: Home },
@@ -40,6 +47,9 @@ export default function App() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [previousPage, setPreviousPage] = useState<PageId>('dashboard');
   const [unread, setUnread] = useState(0);
+  const [ringingAlarm, setRingingAlarm] = useState<AlarmItem | null>(null);
+  const [alarmPin, setAlarmPin] = useState('');
+  const [alarmPinError, setAlarmPinError] = useState('');
 
   useEffect(() => {
     api.listSettings().then((entries) => setSettings(Object.fromEntries(entries))).catch(() => undefined).finally(() => setSettingsLoaded(true));
@@ -90,6 +100,49 @@ export default function App() {
     return () => clearInterval(timer);
   }, [settings.notify_calendar, settings.notify_tasks]);
 
+  useEffect(() => {
+    const checkAlarms = async () => {
+      if (ringingAlarm) return;
+      try {
+        const alarms = await api.listAlarms();
+        const now = new Date();
+        const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+        const nowMinutes = now.getHours() * 60 + now.getMinutes();
+        const due = alarms.find((alarm) => {
+          if (!alarm.enabled || alarm.last_fired_date === today) return false;
+          const repeatOk = alarm.repeat_days === 'daily' || alarm.repeat_days.split(',').map((value) => Number(value.trim())).includes(now.getDay());
+          if (!repeatOk) return false;
+          const [hour, minute] = alarm.time.split(':').map(Number);
+          const diff = nowMinutes - (hour * 60 + minute);
+          return diff >= 0 && diff <= 5;
+        });
+        if (due) {
+          setRingingAlarm(due);
+          setAlarmPin('');
+          setAlarmPinError('');
+          startAlarmSound(due.sound);
+          await api.createNotification('alarm', `Alarm: ${due.label}`, `Alarm ${due.time} berbunyi`, 'NEXORA Alarm', `${due.id}:${today}`);
+        }
+      } catch { /* alarm checker is best-effort while app is alive */ }
+    };
+    checkAlarms();
+    const timer = setInterval(checkAlarms, 5000);
+    return () => clearInterval(timer);
+  }, [ringingAlarm]);
+
+  const stopRingingAlarm = async () => {
+    if (!ringingAlarm) return;
+    const valid = await api.verifyAlarmPin(alarmPin).catch(() => false);
+    if (!valid) { setAlarmPinError('PIN salah. Alarm tetap berbunyi.'); return; }
+    const now = new Date();
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    await api.markAlarmFired(ringingAlarm.id, today).catch(() => undefined);
+    stopAlarmSound();
+    setRingingAlarm(null);
+    setAlarmPin('');
+    setAlarmPinError('');
+  };
+
   const navigate = (next: PageId) => {
     if (next === 'notifications' && page !== 'notifications') setPreviousPage(page);
     setPage(next); setMenuOpen(false); window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -136,17 +189,21 @@ export default function App() {
       <main className="safe-bottom mx-auto w-full min-w-0 max-w-6xl overflow-x-hidden px-3 py-4 sm:px-4 lg:ml-72 lg:pb-8">
         <AnimatePresence mode="wait">
           <motion.div key={page} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: .18 }}>
-            {page === 'dashboard' && <Dashboard navigate={navigate} settings={settings} />}
-            {page === 'vps' && <VpsPage />}
-            {page === 'crypto' && <CryptoPage />}
-            {page === 'gempa' && <EarthquakePage />}
-            {page === 'time' && <TimePage />}
-            {page === 'calendar' && <CalendarPage />}
-            {page === 'notes' && <NotesPage />}
-            {page === 'tasks' && <TasksPage />}
-            {page === 'notifications' && <NotificationsPage />}
-            {page === 'utilities' && <UtilitiesPage />}
-            {(page === 'settings' || page === 'about') && <SettingsPage settings={settings} onSettingsChange={setSettings} onNavigateDashboard={() => navigate('dashboard')} />}
+            <ErrorBoundary>
+              <Suspense fallback={<div className="glass p-5"><Loading label="Memuat modul" /></div>}>
+                {page === 'dashboard' && <Dashboard navigate={navigate} settings={settings} />}
+                {page === 'vps' && <VpsPage />}
+                {page === 'crypto' && <CryptoPage />}
+                {page === 'gempa' && <EarthquakePage />}
+                {page === 'time' && <TimePage />}
+                {page === 'calendar' && <CalendarPage />}
+                {page === 'notes' && <NotesPage />}
+                {page === 'tasks' && <TasksPage />}
+                {page === 'notifications' && <NotificationsPage />}
+                {page === 'utilities' && <UtilitiesPage />}
+                {(page === 'settings' || page === 'about') && <SettingsPage settings={settings} onSettingsChange={setSettings} onNavigateDashboard={() => navigate('dashboard')} />}
+              </Suspense>
+            </ErrorBoundary>
           </motion.div>
         </AnimatePresence>
       </main>
@@ -166,6 +223,8 @@ export default function App() {
           </motion.div>
         </motion.div>}
       </AnimatePresence>
+
+      {ringingAlarm && <div className="fixed inset-0 z-[60] grid place-items-center bg-black/80 p-4"><div className="glass w-full max-w-md p-6 text-center"><p className="text-sm font-bold uppercase tracking-wide text-[var(--accent-3)]">Alarm berbunyi</p><h2 className="mt-2 text-3xl font-black">{ringingAlarm.label}</h2><p className="muted mt-1">{ringingAlarm.time} • suara {ringingAlarm.sound}</p><p className="muted mt-3 text-sm">Alarm hanya bisa dimatikan dengan PIN. Tombol berhenti tidak aktif sebelum PIN benar.</p><input className="input mt-4 text-center text-2xl tracking-[.35em]" inputMode="numeric" type="password" value={alarmPin} onChange={(event) => setAlarmPin(event.target.value.replace(/\D/g, '').slice(0, 12))} placeholder="PIN" autoFocus />{alarmPinError && <p className="mt-2 text-sm text-[var(--error)]">{alarmPinError}</p>}<button className="btn btn-primary mt-4 w-full" disabled={alarmPin.length < 4} onClick={stopRingingAlarm}>Matikan dengan PIN</button></div></div>}
 
       {showOnboarding && <div className="fixed inset-0 z-50 grid place-items-center bg-black/65 p-4"><div className="glass max-w-lg p-6 text-center"><Logo size={88} /><h2 className="mt-4 text-3xl font-black">Selamat datang di NEXORA</h2><p className="muted mt-2">Satu command center untuk VPS, crypto, gempa BMKG, jadwal, catatan, tugas, dan utilitas. Data lokal bekerja offline; data provider selalu berlabel sumber dan waktu.</p><div className="mt-5 grid gap-2 text-left text-sm"><p className="glass-soft p-3">SSH memakai verifikasi host key dan vault terenkripsi untuk secret tersimpan.</p><p className="glass-soft p-3">Crypto hanya informasi pasar, bukan custody atau trading.</p><p className="glass-soft p-3">Gempa bersumber dari BMKG dan bukan jaminan peringatan dini.</p></div><button className="btn btn-primary mt-5 w-full" onClick={async () => { await api.setSetting('onboarding_done', 'true'); setSettings({ ...settings, onboarding_done: 'true' }); }}>Mulai</button></div></div>}
     </div>

@@ -4,20 +4,26 @@ import { formatNumber, formatUsd } from '../lib/utils';
 
 export interface ChartLevels { entry?: number | null; takeProfit?: number | null; stopLoss?: number | null; liquidation?: number | null; breakEven?: number | null }
 
-export function LineChart({ klines, compare }: { klines: Kline[]; compare?: Kline[] }) {
-  if (klines.length < 2) return <div className="glass-soft p-4 text-sm muted">Data chart belum cukup.</div>;
+export function LineChart({ klines, compare, livePoints = [] }: { klines: Kline[]; compare?: Kline[]; livePoints?: { price: number; at: number }[] }) {
+  const liveSeries = livePoints.length > 1 ? livePoints.map((point) => point.price) : klines.map((k) => k.close);
+  if (liveSeries.length < 2) return <div className="glass-soft p-4 text-sm muted">Data chart belum cukup.</div>;
   const width = 720; const height = 260; const pad = 24;
-  const all = [...klines.map((k) => k.close), ...(compare?.map((k) => k.close) ?? [])];
+  const all = [...liveSeries, ...(compare?.map((k) => k.close) ?? [])];
   const min = Math.min(...all); const max = Math.max(...all); const range = max - min || 1;
-  const points = (series: Kline[]) => series.map((k, index) => `${pad + (index / Math.max(1, series.length - 1)) * (width - pad * 2)},${height - pad - ((k.close - min) / range) * (height - pad * 2)}`).join(' ');
+  const points = (series: number[]) => series.map((value, index) => `${pad + (index / Math.max(1, series.length - 1)) * (width - pad * 2)},${height - pad - ((value - min) / range) * (height - pad * 2)}`).join(' ');
+  const last = liveSeries[liveSeries.length - 1];
+  const lastX = width - pad;
+  const lastY = height - pad - ((last - min) / range) * (height - pad * 2);
   return (
     <div>
-      <svg viewBox={`0 0 ${width} ${height}`} className="w-full" role="img" aria-label="Line chart">
+      <svg viewBox={`0 0 ${width} ${height}`} className="w-full" role="img" aria-label="Real-time line chart">
         {[0.25, 0.5, 0.75].map((ratio) => <line key={ratio} x1={pad} x2={width - pad} y1={height * ratio} y2={height * ratio} stroke="var(--border)" />)}
-        <polyline fill="none" stroke="var(--accent)" strokeWidth="3" strokeLinejoin="round" strokeLinecap="round" points={points(klines)} />
-        {compare && compare.length > 1 && <polyline fill="none" stroke="var(--info)" strokeWidth="2" strokeDasharray="6 5" points={points(compare)} />}
+        <polyline fill="none" stroke="var(--accent)" strokeWidth="3" strokeLinejoin="round" strokeLinecap="round" points={points(liveSeries)} />
+        {compare && compare.length > 1 && <polyline fill="none" stroke="var(--info)" strokeWidth="2" strokeDasharray="6 5" points={points(compare.map((k) => k.close))} />}
+        <circle cx={lastX} cy={lastY} r="5" fill="var(--accent-3)" stroke="var(--bg)" strokeWidth="2" />
+        <text x={lastX - 8} y={Math.max(16, lastY - 10)} textAnchor="end" fontSize="13" fontWeight="800" fill="var(--accent-3)">{formatUsd(last)}</text>
       </svg>
-      <div className="muted flex justify-between text-xs"><span>Low {formatUsd(min)}</span><span>High {formatUsd(max)}</span></div>
+      <div className="muted flex justify-between text-xs"><span>Low {formatUsd(min)}</span><span>{livePoints.length > 1 ? `Live ${livePoints.length} tick` : 'OHLCV Binance'}</span><span>High {formatUsd(max)}</span></div>
     </div>
   );
 }

@@ -32,6 +32,8 @@ export interface CalendarEventInput { id?: string | null; title: string; descrip
 export interface Note { id: string; title: string; body: string; folder: string; tags: string[]; pinned: boolean; archived: boolean; created_at: string; updated_at: string }
 export interface NoteInput { id?: string | null; title: string; body: string; folder: string; tags: string[]; pinned: boolean; archived: boolean }
 export interface TaskItem { id: string; title: string; description: string; category: string; priority: string; due_at: string | null; completed: boolean; reminder_minutes: number; created_at: string; updated_at: string }
+export interface AlarmItem { id: string; label: string; time: string; sound: string; repeat_days: string; enabled: boolean; last_fired_date: string | null; created_at: string; updated_at: string }
+export interface AlarmInput { id?: string | null; label: string; time: string; sound: string; repeat_days: string; enabled: boolean }
 export interface TaskInput { id?: string | null; title: string; description: string; category: string; priority: string; due_at: string | null; completed: boolean; reminder_minutes: number }
 export interface NotificationItem { id: string; category: string; title: string; body: string; source: string; external_id: string | null; read: boolean; created_at: string }
 export interface StorageInfo { database_path: string; database_bytes: number; integrity: string; counts: [string, number][] }
@@ -54,3 +56,5 @@ export interface CveMatch { cve_id: string; vendor_project: string; product: str
 export interface CveRefresh { matches: CveMatch[]; notifications_created: number; catalog_version: string | null; date_released: string | null; source: string; fetched_at: string }
 export interface BackupInfo { path: string; bytes: number; created_at: string; restart_required: boolean; message: string }
 export interface NetworkDiagnosticResult { target: string; dns_addresses: string[]; tcp_open: boolean | null; tcp_latency_ms: number | null; http_status: number | null; https_ok: boolean | null; tls_verified: boolean | null; cert_not_before: string | null; cert_not_after: string | null; cert_days_remaining: number | null; cert_subject: string | null; cert_issuer: string | null; cert_error: string | null; message: string; checked_at: string }
+export interface PortScanPort { port: number; state: string; service: string; latency_ms: number | null; banner: string | null }
+export interface PortScanResult { host: string; ip: string; ports: PortScanPort[]; open_count: number; note: string; scanned_at: string }

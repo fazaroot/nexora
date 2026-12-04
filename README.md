@@ -23,7 +23,7 @@ Android builds require JDK 17, Android SDK/NDK, and Rust Android targets. GitHub
 ## Data sources
 
 - Crypto prices and OHLCV: Binance public market-data mirror (`data-api.binance.vision`) with rate-limit and stale-cache handling.
-- Crypto market-cap context: CoinGecko public API when reachable; failures are shown as unavailable instead of fabricated values.
+- Crypto market-cap context: CoinGecko public API when reachable; responses are cached for five minutes, rate limits fall back to labeled cache when available, and failures are shown as unavailable instead of fabricated values. The line chart updates from Binance miniTicker WebSocket ticks while the Crypto page is visible.
 - Earthquakes: BMKG open-data JSON feeds (`autogempa.json`, `gempaterkini.json`, `gempadirasakan.json`). BMKG is credited in the app. Notifications are for newly published information, not guaranteed advance warnings.
 - Weather: BMKG public forecast API when the user configures an `adm4` region code.
 - CVE watcher: CISA Known Exploited Vulnerabilities JSON feed, filtered locally by user keywords and deduped into notifications.
@@ -32,7 +32,8 @@ Android builds require JDK 17, Android SDK/NDK, and Rust Android targets. GitHub
 
 - SSH host-key verification is enabled by default. Unknown host keys require explicit user confirmation; changed keys are blocked.
 - VPS passwords and SSH private keys are never stored in plaintext SQLite columns. Saved secrets are encrypted with a passphrase-derived vault key. Optional biometric unlock wraps that vault key with an Android Keystore key that requires strong biometric authentication; the passphrase remains the fallback. SSH auth can be password, private key, or none for servers that explicitly allow none authentication.
-- Network diagnostics read TLS certificate validity dates for port 443 by performing a TLS handshake and parsing the presented certificate; verification status is reported separately from expiry dates.
+- Network diagnostics read TLS certificate validity dates for port 443 by performing a TLS handshake and parsing the presented certificate; verification status is reported separately from expiry dates. Port Scan performs a Rust TCP connect scan with service guesses and short banners; the nmap binary is not bundled because non-root Android execution limits prevent shipping it as a normal executable.
+- Alarms run while the app is alive, use locally generated sound patterns, and require the alarm PIN to stop. Exact background alarms under HyperOS still require device verification.
 - SFTP transfers use the same SSH host-key verification and are limited to 25 MB per file; cron saving creates a backup of the previous crontab in the server home directory when one exists.
 - Full backups export the SQLite database (including encrypted vault blobs) into a password-protected `.nexora` archive; import requires restarting the app.
 - Crypto trading tools are simulations only: candlestick overlays, spot/futures PnL, TP/SL, liquidation-estimate, position-size, ladder calculators, and the trading journal do not place exchange orders.

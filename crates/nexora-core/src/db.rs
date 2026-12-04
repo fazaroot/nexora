@@ -1,7 +1,7 @@
 use crate::Result;
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 3;
 
 pub fn migrate(conn: &Connection) -> Result<()> {
     conn.pragma_update(None, "foreign_keys", "ON")?;
@@ -195,6 +195,18 @@ pub fn migrate(conn: &Connection) -> Result<()> {
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS alarms (
+            id TEXT PRIMARY KEY,
+            label TEXT NOT NULL,
+            time TEXT NOT NULL,
+            sound TEXT NOT NULL DEFAULT 'digital',
+            repeat_days TEXT NOT NULL DEFAULT 'daily',
+            enabled INTEGER NOT NULL DEFAULT 1,
+            last_fired_date TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_alarms_time ON alarms(time, enabled);
         CREATE INDEX IF NOT EXISTS idx_notifications_created ON notifications(created_at DESC);
         CREATE INDEX IF NOT EXISTS idx_trade_journal_created ON trade_journal(created_at DESC);
         "#,

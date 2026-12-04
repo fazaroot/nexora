@@ -2,14 +2,14 @@ import { useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import jsQR from 'jsqr';
 import { api } from '../lib/api';
-import type { NetworkDiagnosticResult } from '../lib/types';
+import type { NetworkDiagnosticResult, PortScanResult } from '../lib/types';
 import { Card, ErrorBox, Field, SectionTitle, SuccessBox } from '../components/ui';
 import { bytesLabel } from '../lib/utils';
 
-type ToolId = 'converter' | 'calculator' | 'password' | 'json' | 'base64' | 'timestamp' | 'text' | 'network' | 'netdiag' | 'qr' | 'file';
+type ToolId = 'converter' | 'calculator' | 'password' | 'json' | 'base64' | 'timestamp' | 'text' | 'network' | 'netdiag' | 'portscan' | 'qr' | 'file';
 
 const tools: { id: ToolId; label: string }[] = [
-  { id: 'converter', label: 'Unit Converter' }, { id: 'calculator', label: 'Calculator' }, { id: 'password', label: 'Password Generator' }, { id: 'json', label: 'JSON Formatter' }, { id: 'base64', label: 'Base64' }, { id: 'timestamp', label: 'Timestamp' }, { id: 'text', label: 'Text Tools' }, { id: 'network', label: 'Network Info' }, { id: 'netdiag', label: 'Network Diagnostic' }, { id: 'qr', label: 'QR Tools' }, { id: 'file', label: 'File Info' },
+  { id: 'converter', label: 'Unit Converter' }, { id: 'calculator', label: 'Calculator' }, { id: 'password', label: 'Password Generator' }, { id: 'json', label: 'JSON Formatter' }, { id: 'base64', label: 'Base64' }, { id: 'timestamp', label: 'Timestamp' }, { id: 'text', label: 'Text Tools' }, { id: 'network', label: 'Network Info' }, { id: 'netdiag', label: 'Network Diagnostic' }, { id: 'portscan', label: 'Port Scan' }, { id: 'qr', label: 'QR Tools' }, { id: 'file', label: 'File Info' },
 ];
 
 export function UtilitiesPage() {
@@ -29,6 +29,7 @@ export function UtilitiesPage() {
       {tool === 'text' && <TextTools />}
       {tool === 'network' && <NetworkInfo />}
       {tool === 'netdiag' && <NetworkDiagnostic />}
+      {tool === 'portscan' && <PortScan />}
       {tool === 'qr' && <QrTools />}
       {tool === 'file' && <FileInfo />}
     </div>
@@ -135,6 +136,16 @@ function NetworkDiagnostic() {
   const [error, setError] = useState('');
   const run = async () => { try { setError(''); setResult(await api.networkDiagnose(host, Number(port))); } catch (err) { setError(String(err)); } };
   return <Card><SectionTitle title="Network Diagnostic" subtitle="DNS A/AAAA dari resolver perangkat, TCP port checker, HTTPS, dan tanggal kedaluwarsa sertifikat TLS untuk port 443." />{error && <ErrorBox message={error} />}<div className="grid gap-3 md:grid-cols-[1fr_160px_auto]"><Field label="Host / domain"><input className="input" value={host} onChange={(e) => setHost(e.target.value)} placeholder="example.com" /></Field><Field label="Port TCP"><input className="input" type="number" value={port} onChange={(e) => setPort(e.target.value)} /></Field><div className="flex items-end"><button className="btn btn-primary" onClick={run}>Cek</button></div></div>{result && <div className="mt-4 grid gap-3 md:grid-cols-2"><Metric label="Target" value={result.target} /><Metric label="TCP" value={result.tcp_open ? `Terbuka • ${result.tcp_latency_ms ?? '—'} ms` : 'Tertutup / gagal'} /><Metric label="DNS" value={result.dns_addresses.join(', ')} /><Metric label="HTTPS" value={result.https_ok === null ? 'Tidak dicek' : result.https_ok ? `OK • HTTP ${result.http_status ?? '—'}` : 'Gagal'} /><Metric label="TLS verified" value={result.tls_verified === null ? 'Tidak dicek' : result.tls_verified ? 'Terverifikasi' : 'Tidak terverifikasi'} /><Metric label="SSL expiry" value={result.cert_not_after ? `${new Date(result.cert_not_after).toLocaleString('id-ID')} • ${result.cert_days_remaining ?? '—'} hari` : 'Tidak terbaca'} /><Metric label="Cert subject" value={result.cert_subject ?? '—'} /><Metric label="Cert issuer" value={result.cert_issuer ?? '—'} />{result.cert_error && <div className="glass-soft p-3 md:col-span-2"><p className="faint text-xs font-bold uppercase">Catatan sertifikat</p><p className="mt-1">{result.cert_error}</p></div>}<div className="glass-soft p-3 md:col-span-2"><p className="faint text-xs font-bold uppercase">Pesan</p><p className="mt-1">{result.message}</p><p className="faint mt-1 text-xs">Dicek {new Date(result.checked_at).toLocaleString('id-ID')}</p></div></div>}</Card>;
+}
+
+function PortScan() {
+  const [host, setHost] = useState('127.0.0.1');
+  const [ports, setPorts] = useState('common');
+  const [result, setResult] = useState<PortScanResult | null>(null);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+  const run = async () => { setLoading(true); try { setError(''); setResult(await api.portScan(host, ports)); } catch (err) { setError(String(err)); } finally { setLoading(false); } };
+  return <Card><SectionTitle title="Port Scan gaya nmap" subtitle="TCP connect scan dari Rust dengan service guess dan banner singkat. Binary nmap tidak dibundel karena batas eksekusi Android non-root; gunakan hanya pada host milikmu atau yang memberi izin." />{error && <ErrorBox message={error} />}<div className="grid gap-3 md:grid-cols-[1fr_1fr_auto]"><Field label="Host / IP"><input className="input" value={host} onChange={(e) => setHost(e.target.value)} placeholder="192.168.1.1 atau example.com" /></Field><Field label="Port: common / 22,80,443 / 8000-8010"><input className="input" value={ports} onChange={(e) => setPorts(e.target.value)} /></Field><div className="flex items-end"><button className="btn btn-primary" disabled={loading} onClick={run}>{loading ? 'Scan…' : 'Scan'}</button></div></div>{result && <div className="mt-4 space-y-3"><div className="grid gap-3 md:grid-cols-3"><Metric label="Host" value={result.host} /><Metric label="IP" value={result.ip} /><Metric label="Port terbuka" value={String(result.open_count)} /></div><div className="space-y-2">{result.ports.map((item) => <div key={item.port} className="glass-soft flex min-w-0 flex-wrap items-center justify-between gap-2 p-3"><span className="min-w-0"><strong>{item.port}/{item.service}</strong><span className="muted block break-words text-xs [overflow-wrap:anywhere]">{item.banner ?? 'banner tidak tersedia'}</span></span><span className={`chip ${item.state === 'open' ? '!text-[var(--success)]' : ''}`}>{item.state}{item.latency_ms !== null ? ` • ${item.latency_ms} ms` : ''}</span></div>)}</div><p className="muted break-words text-sm [overflow-wrap:anywhere]">{result.note} Dicek {new Date(result.scanned_at).toLocaleString('id-ID')}.</p></div>}</Card>;
 }
 
 function QrTools() {

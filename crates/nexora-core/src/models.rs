@@ -183,6 +183,29 @@ pub struct TaskInput {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AlarmItem {
+    pub id: String,
+    pub label: String,
+    pub time: String,
+    pub sound: String,
+    pub repeat_days: String,
+    pub enabled: bool,
+    pub last_fired_date: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AlarmInput {
+    pub id: Option<String>,
+    pub label: String,
+    pub time: String,
+    pub sound: String,
+    pub repeat_days: String,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NotificationItem {
     pub id: String,
     pub category: String,
