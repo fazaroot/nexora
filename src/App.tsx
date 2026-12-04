@@ -1,9 +1,10 @@
 import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Bell, Bitcoin, CalendarDays, CheckSquare, Clock3, Home, Info, Menu, NotebookPen, Server, Settings, Sparkles, Waves, Wrench, X } from 'lucide-react';
+import { Bell, Bitcoin, Bot, CalendarDays, CheckSquare, Clock3, Home, Info, Menu, NotebookPen, ScrollText, Server, Settings, Sparkles, Waves, Wrench, X } from 'lucide-react';
 import { api } from './lib/api';
 import type { AlarmItem, PageId } from './lib/types';
 import { startAlarmSound, stopAlarmSound } from './lib/alarmSound';
+import { installClientErrorCapture, loadClientErrors } from './lib/errorLog';
 import { expandRecurring } from './lib/utils';
 import { Logo } from './components/Logo';
 import { ErrorBoundary, Loading } from './components/ui';
@@ -12,12 +13,14 @@ const Dashboard = lazy(() => import('./pages/Dashboard').then((module) => ({ def
 const VpsPage = lazy(() => import('./pages/Vps').then((module) => ({ default: module.VpsPage })));
 const CryptoPage = lazy(() => import('./pages/Crypto').then((module) => ({ default: module.CryptoPage })));
 const EarthquakePage = lazy(() => import('./pages/Earthquake').then((module) => ({ default: module.EarthquakePage })));
+const AiPage = lazy(() => import('./pages/Ai').then((module) => ({ default: module.AiPage })));
 const TimePage = lazy(() => import('./pages/Productivity').then((module) => ({ default: module.TimePage })));
 const CalendarPage = lazy(() => import('./pages/Productivity').then((module) => ({ default: module.CalendarPage })));
 const NotesPage = lazy(() => import('./pages/Productivity').then((module) => ({ default: module.NotesPage })));
 const TasksPage = lazy(() => import('./pages/Productivity').then((module) => ({ default: module.TasksPage })));
 const NotificationsPage = lazy(() => import('./pages/Productivity').then((module) => ({ default: module.NotificationsPage })));
 const UtilitiesPage = lazy(() => import('./pages/Utilities').then((module) => ({ default: module.UtilitiesPage })));
+const LogsPage = lazy(() => import('./pages/Logs').then((module) => ({ default: module.LogsPage })));
 const SettingsPage = lazy(() => import('./pages/Settings').then((module) => ({ default: module.SettingsPage })));
 
 const navItems: { id: PageId; label: string; icon: typeof Home }[] = [
@@ -25,18 +28,20 @@ const navItems: { id: PageId; label: string; icon: typeof Home }[] = [
   { id: 'vps', label: 'Saku VPS', icon: Server },
   { id: 'crypto', label: 'Crypto', icon: Bitcoin },
   { id: 'gempa', label: 'Gempa', icon: Waves },
+  { id: 'ai', label: 'AI', icon: Bot },
   { id: 'time', label: 'Waktu', icon: Clock3 },
   { id: 'calendar', label: 'Kalender', icon: CalendarDays },
   { id: 'notes', label: 'Catatan', icon: NotebookPen },
   { id: 'tasks', label: 'Tugas', icon: CheckSquare },
   { id: 'notifications', label: 'Notifikasi', icon: Bell },
   { id: 'utilities', label: 'Utilitas', icon: Wrench },
+  { id: 'logs', label: 'Log Error', icon: ScrollText },
   { id: 'settings', label: 'Settings', icon: Settings },
   { id: 'about', label: 'About', icon: Info },
 ];
 
 const titles: Record<PageId, string> = {
-  dashboard: 'Dashboard', vps: 'Saku VPS', crypto: 'Crypto Intelligence', gempa: 'Gempa BMKG', time: 'Waktu & Jam Dunia', calendar: 'Kalender', notes: 'Catatan', tasks: 'Tugas', notifications: 'Notifikasi', utilities: 'Utilitas', settings: 'Settings', about: 'About NEXORA',
+  dashboard: 'Dashboard', vps: 'Saku VPS', crypto: 'Crypto Intelligence', gempa: 'Gempa BMKG', ai: 'AI Assistant', time: 'Waktu & Jam Dunia', calendar: 'Kalender', notes: 'Catatan', tasks: 'Tugas', notifications: 'Notifikasi', utilities: 'Utilitas', logs: 'Log Error', settings: 'Settings', about: 'About NEXORA',
 };
 
 export default function App() {
@@ -50,6 +55,8 @@ export default function App() {
   const [ringingAlarm, setRingingAlarm] = useState<AlarmItem | null>(null);
   const [alarmPin, setAlarmPin] = useState('');
   const [alarmPinError, setAlarmPinError] = useState('');
+
+  useEffect(() => installClientErrorCapture((entry) => { api.setSetting('client_error_logs', JSON.stringify(loadClientErrors())).catch(() => undefined); api.setSetting('last_client_error', JSON.stringify(entry)).catch(() => undefined); }), []);
 
   useEffect(() => {
     api.listSettings().then((entries) => setSettings(Object.fromEntries(entries))).catch(() => undefined).finally(() => setSettingsLoaded(true));
@@ -195,12 +202,14 @@ export default function App() {
                 {page === 'vps' && <VpsPage />}
                 {page === 'crypto' && <CryptoPage />}
                 {page === 'gempa' && <EarthquakePage />}
+                {page === 'ai' && <AiPage />}
                 {page === 'time' && <TimePage />}
                 {page === 'calendar' && <CalendarPage />}
                 {page === 'notes' && <NotesPage />}
                 {page === 'tasks' && <TasksPage />}
                 {page === 'notifications' && <NotificationsPage />}
                 {page === 'utilities' && <UtilitiesPage />}
+                {page === 'logs' && <LogsPage />}
                 {(page === 'settings' || page === 'about') && <SettingsPage settings={settings} onSettingsChange={setSettings} onNavigateDashboard={() => navigate('dashboard')} />}
               </Suspense>
             </ErrorBoundary>

@@ -270,6 +270,40 @@ impl Store {
         match blob { Some(blob) => Ok(Some(vault::decrypt_with_key(&self.require_vault_key()?, &blob)?)), None => Ok(None) }
     }
 
+    pub fn list_ai_providers(&self) -> Result<Vec<AiProvider>> {
+        let mut stmt = self.conn.prepare("SELECT id,name,kind,base_url,model,encrypted_api_key,created_at,updated_at FROM ai_providers ORDER BY updated_at DESC")?;
+        let rows = stmt.query_map([], |row| Ok(AiProvider { id: row.get(0)?, name: row.get(1)?, kind: row.get(2)?, base_url: row.get(3)?, model: row.get(4)?, has_api_key: !row.get::<_, String>(5)?.is_empty(), created_at: row.get(6)?, updated_at: row.get(7)? }))?;
+        let mut providers = Vec::new();
+        for row in rows { providers.push(row?); }
+        Ok(providers)
+    }
+
+    pub fn save_ai_provider(&mut self, input: AiProviderInput) -> Result<AiProvider> {
+        if input.name.trim().is_empty() || input.model.trim().is_empty() { return Err(NexoraError::Validation("nama provider dan model wajib diisi".to_string())); }
+        if !["openai_compatible", "anthropic", "gemini"].contains(&input.kind.as_str()) { return Err(NexoraError::Validation("jenis provider AI tidak didukung".to_string())); }
+        let base_url = crate::ai::validate_base_url(&input.base_url)?;
+        let id = input.id.filter(|value| !value.trim().is_empty()).unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        let existing_key: Option<String> = self.conn.query_row("SELECT encrypted_api_key FROM ai_providers WHERE id=?1", params![id], |row| row.get(0)).optional()?;
+        let encrypted_key = match input.api_key.as_deref().map(str::trim) {
+            Some(key) if !key.is_empty() => vault::encrypt_with_key(&self.require_vault_key()?, key)?,
+            _ => existing_key.clone().unwrap_or_default(),
+        };
+        let now = now();
+        self.conn.execute("INSERT INTO ai_providers(id,name,kind,base_url,model,encrypted_api_key,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?7) ON CONFLICT(id) DO UPDATE SET name=excluded.name,kind=excluded.kind,base_url=excluded.base_url,model=excluded.model,encrypted_api_key=excluded.encrypted_api_key,updated_at=excluded.updated_at", params![id, input.name.trim(), input.kind, base_url, input.model.trim(), encrypted_key, now])?;
+        self.list_ai_providers()?.into_iter().find(|provider| provider.id == id).ok_or_else(|| NexoraError::NotFound("AI provider".to_string()))
+    }
+
+    pub fn delete_ai_provider(&mut self, id: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM ai_providers WHERE id=?1", params![id])?;
+        Ok(())
+    }
+
+    pub fn ai_provider_with_key(&self, id: &str) -> Result<(AiProvider, String)> {
+        let (provider, encrypted_key) = self.conn.query_row("SELECT id,name,kind,base_url,model,encrypted_api_key,created_at,updated_at FROM ai_providers WHERE id=?1", params![id], |row| Ok((AiProvider { id: row.get(0)?, name: row.get(1)?, kind: row.get(2)?, base_url: row.get(3)?, model: row.get(4)?, has_api_key: !row.get::<_, String>(5)?.is_empty(), created_at: row.get(6)?, updated_at: row.get(7)? }, row.get::<_, String>(5)?))).optional()?.ok_or_else(|| NexoraError::NotFound("AI provider".to_string()))?;
+        let api_key = if encrypted_key.is_empty() { String::new() } else { vault::decrypt_with_key(&self.require_vault_key()?, &encrypted_key)? };
+        Ok((provider, api_key))
+    }
+
     pub fn delete_vps_secret(&mut self, server_id: &str, kind: &str) -> Result<()> {
         self.conn.execute("DELETE FROM vps_secrets WHERE server_id=?1 AND kind=?2", params![server_id, kind])?;
         Ok(())
@@ -466,7 +500,14 @@ impl Store {
         if parts.len() != 2 || parts[0].parse::<u32>().map(|v| v > 23).unwrap_or(true) || parts[1].parse::<u32>().map(|v| v > 59).unwrap_or(true) {
             return Err(NexoraError::Validation("alarm time must use HH:MM".to_string()));
         }
-        let sound = match input.sound.as_str() { "digital" | "bell" | "siren" | "soft" => input.sound.clone(), _ => return Err(NexoraError::Validation("unsupported alarm sound".to_string())) };
+        let sound = if ["digital", "bell", "siren", "soft"].contains(&input.sound.as_str()) {
+            input.sound.clone()
+        } else if let Some(file_id) = input.sound.strip_prefix("file:") {
+            if file_id.is_empty() || !file_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') { return Err(NexoraError::Validation("invalid custom alarm sound id".to_string())); }
+            input.sound.clone()
+        } else {
+            return Err(NexoraError::Validation("unsupported alarm sound".to_string()));
+        };
         let alarm_id = input.id.clone().unwrap_or_else(id);
         let timestamp = now();
         self.conn.execute(

@@ -1,8 +1,8 @@
 import { invoke } from '@tauri-apps/api/core';
 import type {
-  AlarmInput, AlarmItem, AppInfo, AuthInput, CalendarEvent, CalendarEventInput, ConnectionHistory, CryptoAlert, CryptoOverview, CryptoWatchlistItem,
+  AiChatOutput, AiMessage, AiProvider, AiProviderInput, AlarmInput, AlarmItem, AlarmSoundInfo, AppInfo, AuthInput, CalendarEvent, CalendarEventInput, ConnectionHistory, CryptoAlert, CryptoOverview, CryptoWatchlistItem,
   DashboardWidget, EarthquakeRecord, EarthquakeRefresh, ExecOutput, IndicatorSet, Kline, LadderInput, LadderOutput, LocalCommandOutput, LocalDeviceInfo, LocalDirectory, LocalRoot, Note, NoteInput, NotificationItem, PositionSizeInput, PositionSizeOutput, TradePlanInput, TradePlanOutput,
-  BackupInfo, BiometricStatus, CveRefresh, FileTransferResult, NetworkDiagnosticResult, PortScanResult, SftpList, SshSnippet, SshSnippetInput, SshTestResult, StorageInfo, TaskInput, TaskItem, Ticker24h, TradeJournalEntry, TradeJournalInput, VaultStatus, VpsMetrics, VpsServer, VpsServerInput, WeatherSummary, WorldClock,
+  BackupInfo, BiometricStatus, CveRefresh, FileTransferResult, LocationIntegrityResult, NetworkDiagnosticResult, PortScanResult, SftpList, SshSnippet, SshSnippetInput, SshTestResult, StorageInfo, TaskInput, TaskItem, Ticker24h, TradeJournalEntry, TradeJournalInput, VaultStatus, VpsMetrics, VpsServer, VpsServerInput, WeatherSummary, WorldClock,
 } from './types';
 
 const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -351,7 +351,17 @@ export const api = {
     const hash = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
     return loadFallback().settings.alarm_pin_hash_preview === hash;
   },
+  async listAiProviders(): Promise<AiProvider[]> { return isTauri ? call('list_ai_providers') : []; },
+  async saveAiProvider(input: AiProviderInput): Promise<AiProvider> { if (!isTauri) throw new Error('AI provider hanya tersedia di aplikasi Tauri/Android'); return call('save_ai_provider', { input }); },
+  async deleteAiProvider(id: string) { if (!isTauri) return; return call('delete_ai_provider', { id }); },
+  async aiChat(providerId: string, messages: AiMessage[], systemPrompt: string): Promise<AiChatOutput> { if (!isTauri) throw new Error('AI chat hanya tersedia di aplikasi Tauri/Android'); return call('ai_chat', { providerId, messages, systemPrompt }); },
+  async saveAlarmSound(name: string, dataBase64: string): Promise<AlarmSoundInfo> { if (!isTauri) throw new Error('Suara kustom dari storage hanya tersedia di aplikasi Tauri/Android'); return call('save_alarm_sound', { name, dataBase64 }); },
+  async listAlarmSounds(): Promise<AlarmSoundInfo[]> { return isTauri ? call('list_alarm_sounds') : []; },
+  async getAlarmSoundData(id: string): Promise<string> { if (!isTauri) throw new Error('Suara kustom tidak tersedia di browser preview'); return call('get_alarm_sound_data', { id }); },
   async exitApp() { if (isTauri) return call('exit_app'); window.close(); },
+  async lastPanicLog(): Promise<string | null> { return isTauri ? call('last_panic_log') : null; },
+  async clearPanicLog() { if (!isTauri) return; return call('clear_panic_log'); },
+  async locationIntegrity(): Promise<LocationIntegrityResult> { return isTauri ? call('location_integrity') : { permission_granted: false, status: 'unavailable', message: 'Anti Fake GPS hanya tersedia di Android', mock_apps: [] }; },
   async listNotifications(): Promise<NotificationItem[]> { return isTauri ? call('list_notifications') : loadFallback().notifications; },
   async createNotification(category: string, title: string, body: string, source: string, externalId?: string): Promise<NotificationItem | null> {
     if (isTauri) return call('create_notification', { category, title, body, source, externalId: externalId ?? null });

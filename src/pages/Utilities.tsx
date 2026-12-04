@@ -2,14 +2,14 @@ import { useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import jsQR from 'jsqr';
 import { api } from '../lib/api';
-import type { NetworkDiagnosticResult, PortScanResult } from '../lib/types';
-import { Card, ErrorBox, Field, SectionTitle, SuccessBox } from '../components/ui';
+import type { LocationIntegrityResult, NetworkDiagnosticResult, PortScanResult } from '../lib/types';
+import { Card, ErrorBox, Field, SectionTitle, StatusPill, SuccessBox } from '../components/ui';
 import { bytesLabel } from '../lib/utils';
 
-type ToolId = 'converter' | 'calculator' | 'password' | 'json' | 'base64' | 'timestamp' | 'text' | 'network' | 'netdiag' | 'portscan' | 'qr' | 'file';
+type ToolId = 'converter' | 'calculator' | 'password' | 'json' | 'base64' | 'timestamp' | 'text' | 'network' | 'netdiag' | 'portscan' | 'fakegps' | 'qr' | 'file';
 
 const tools: { id: ToolId; label: string }[] = [
-  { id: 'converter', label: 'Unit Converter' }, { id: 'calculator', label: 'Calculator' }, { id: 'password', label: 'Password Generator' }, { id: 'json', label: 'JSON Formatter' }, { id: 'base64', label: 'Base64' }, { id: 'timestamp', label: 'Timestamp' }, { id: 'text', label: 'Text Tools' }, { id: 'network', label: 'Network Info' }, { id: 'netdiag', label: 'Network Diagnostic' }, { id: 'portscan', label: 'Port Scan' }, { id: 'qr', label: 'QR Tools' }, { id: 'file', label: 'File Info' },
+  { id: 'converter', label: 'Unit Converter' }, { id: 'calculator', label: 'Calculator' }, { id: 'password', label: 'Password Generator' }, { id: 'json', label: 'JSON Formatter' }, { id: 'base64', label: 'Base64' }, { id: 'timestamp', label: 'Timestamp' }, { id: 'text', label: 'Text Tools' }, { id: 'network', label: 'Network Info' }, { id: 'netdiag', label: 'Network Diagnostic' }, { id: 'portscan', label: 'Port Scan' }, { id: 'fakegps', label: 'Anti Fake GPS' }, { id: 'qr', label: 'QR Tools' }, { id: 'file', label: 'File Info' },
 ];
 
 export function UtilitiesPage() {
@@ -30,6 +30,7 @@ export function UtilitiesPage() {
       {tool === 'network' && <NetworkInfo />}
       {tool === 'netdiag' && <NetworkDiagnostic />}
       {tool === 'portscan' && <PortScan />}
+      {tool === 'fakegps' && <AntiFakeGps />}
       {tool === 'qr' && <QrTools />}
       {tool === 'file' && <FileInfo />}
     </div>
@@ -146,6 +147,16 @@ function PortScan() {
   const [loading, setLoading] = useState(false);
   const run = async () => { setLoading(true); try { setError(''); setResult(await api.portScan(host, ports)); } catch (err) { setError(String(err)); } finally { setLoading(false); } };
   return <Card><SectionTitle title="Port Scan gaya nmap" subtitle="TCP connect scan dari Rust dengan service guess dan banner singkat. Binary nmap tidak dibundel karena batas eksekusi Android non-root; gunakan hanya pada host milikmu atau yang memberi izin." />{error && <ErrorBox message={error} />}<div className="grid gap-3 md:grid-cols-[1fr_1fr_auto]"><Field label="Host / IP"><input className="input" value={host} onChange={(e) => setHost(e.target.value)} placeholder="192.168.1.1 atau example.com" /></Field><Field label="Port: common / 22,80,443 / 8000-8010"><input className="input" value={ports} onChange={(e) => setPorts(e.target.value)} /></Field><div className="flex items-end"><button className="btn btn-primary" disabled={loading} onClick={run}>{loading ? 'Scan…' : 'Scan'}</button></div></div>{result && <div className="mt-4 space-y-3"><div className="grid gap-3 md:grid-cols-3"><Metric label="Host" value={result.host} /><Metric label="IP" value={result.ip} /><Metric label="Port terbuka" value={String(result.open_count)} /></div><div className="space-y-2">{result.ports.map((item) => <div key={item.port} className="glass-soft flex min-w-0 flex-wrap items-center justify-between gap-2 p-3"><span className="min-w-0"><strong>{item.port}/{item.service}</strong><span className="muted block break-words text-xs [overflow-wrap:anywhere]">{item.banner ?? 'banner tidak tersedia'}</span></span><span className={`chip ${item.state === 'open' ? '!text-[var(--success)]' : ''}`}>{item.state}{item.latency_ms !== null ? ` • ${item.latency_ms} ms` : ''}</span></div>)}</div><p className="muted break-words text-sm [overflow-wrap:anywhere]">{result.note} Dicek {new Date(result.scanned_at).toLocaleString('id-ID')}.</p></div>}</Card>;
+}
+
+function AntiFakeGps() {
+  const [result, setResult] = useState<LocationIntegrityResult | null>(null);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+  const run = async () => { setLoading(true); try { setError(''); setResult(await api.locationIntegrity()); } catch (err) { setError(String(err)); } finally { setLoading(false); } };
+  const statusLabel = result?.status === 'mock_detected' ? 'Mock terdeteksi' : result?.status === 'no_mock_detected' ? 'Tidak terdeteksi mock' : result?.status === 'permission_requested' ? 'Izin diminta' : result?.status === 'unavailable' ? 'Lokasi belum tersedia' : 'Belum dicek';
+  const statusTone = result?.status === 'mock_detected' ? 'error' : result?.status === 'no_mock_detected' ? 'success' : 'warning';
+  return <Card><SectionTitle title="Anti Fake GPS" subtitle="Mengecek flag mock location Android pada lokasi terakhir perangkat dan daftar aplikasi terlihat yang meminta izin mock location. Ini indikator integritas lokasi di NEXORA, bukan pemblokir fake GPS untuk aplikasi lain." action={<StatusPill tone={statusTone}>{statusLabel}</StatusPill>} />{error && <ErrorBox message={error} />}<button className="btn btn-primary" disabled={loading} onClick={run}>{loading ? 'Mengecek…' : 'Cek integritas lokasi'}</button>{result && <div className="mt-4 grid gap-3 md:grid-cols-2"><Metric label="Status" value={statusLabel} /><Metric label="Izin lokasi" value={result.permission_granted ? 'Diberikan' : 'Belum'} /><Metric label="Provider" value={result.provider ?? '—'} /><Metric label="Akurasi" value={result.accuracy_m !== null && result.accuracy_m !== undefined ? `${result.accuracy_m.toFixed(1)} m` : '—'} /><Metric label="Umur lokasi" value={result.age_seconds !== undefined ? `${result.age_seconds} detik` : '—'} /><Metric label="Mock flag" value={result.is_mock === undefined ? '—' : result.is_mock ? 'Ya' : 'Tidak'} /><Metric label="Koordinat" value={result.latitude !== undefined && result.longitude !== undefined ? `${result.latitude.toFixed(5)}, ${result.longitude.toFixed(5)}` : '—'} /><Metric label="Waktu lokasi" value={result.time_ms ? new Date(result.time_ms).toLocaleString('id-ID') : '—'} /><div className="glass-soft p-3 md:col-span-2"><p className="faint text-xs font-bold uppercase">Pesan</p><p className="mt-1 break-words [overflow-wrap:anywhere]">{result.message}</p>{result.mock_apps?.length ? <p className="muted mt-2 break-words text-sm [overflow-wrap:anywhere]">Aplikasi terlihat dengan izin mock location: {result.mock_apps.join(', ')}</p> : <p className="muted mt-2 text-sm">Tidak ada aplikasi terlihat dengan izin mock location dari daftar yang bisa dibaca Android untuk NEXORA.</p>}</div></div>}<p className="muted mt-3 text-sm">Bila status izin diminta, setujui dialog Android lalu tekan cek lagi. Bila lokasi belum tersedia, nyalakan GPS dan buka aplikasi peta sebentar agar Android punya lokasi terakhir.</p></Card>;
 }
 
 function QrTools() {

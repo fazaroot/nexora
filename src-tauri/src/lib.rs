@@ -16,6 +16,7 @@ use tauri::{AppHandle, Manager, State};
 use tokio::sync::Mutex as AsyncMutex;
 
 mod android_biometric;
+mod android_location;
 
 struct AppState {
     store: Mutex<Store>,
@@ -866,8 +867,112 @@ fn verify_alarm_pin(state: State<AppState>, pin: String) -> CmdResult<bool> {
 }
 
 #[tauri::command]
+fn list_ai_providers(state: tauri::State<'_, AppState>) -> CmdResult<Vec<nexora_core::models::AiProvider>> { let store = state.store.lock().map_err(|err| err.to_string())?; store.list_ai_providers().map_err(|err| err.to_string()) }
+#[tauri::command]
+fn save_ai_provider(state: tauri::State<'_, AppState>, input: AiProviderInput) -> CmdResult<nexora_core::models::AiProvider> { let mut store = state.store.lock().map_err(|err| err.to_string())?; store.save_ai_provider(input).map_err(|err| err.to_string()) }
+#[tauri::command]
+fn delete_ai_provider(state: tauri::State<'_, AppState>, id: String) -> CmdResult<()> { let mut store = state.store.lock().map_err(|err| err.to_string())?; store.delete_ai_provider(&id).map_err(|err| err.to_string()) }
+#[tauri::command]
+async fn ai_chat(state: tauri::State<'_, AppState>, provider_id: String, messages: Vec<AiMessage>, system_prompt: String) -> CmdResult<nexora_core::models::AiChatOutput> {
+    let (provider, api_key) = { let store = state.store.lock().map_err(|err| err.to_string())?; store.ai_provider_with_key(&provider_id).map_err(|err| err.to_string())? };
+    nexora_core::ai::chat(&provider, &api_key, &messages, &system_prompt).await.map_err(|err| err.to_string())
+}
+
+#[tauri::command]
 fn exit_app(app: tauri::AppHandle) {
     app.exit(0);
+}
+
+#[derive(serde::Serialize)]
+struct AlarmSoundInfo { id: String, name: String, bytes: u64, mime: String }
+
+fn alarm_sound_dir(app: &tauri::AppHandle) -> CmdResult<std::path::PathBuf> {
+    let dir = app.path().app_data_dir().map_err(|err| err.to_string())?.join("alarm_sounds");
+    std::fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
+    Ok(dir)
+}
+
+fn alarm_sound_mime(ext: &str) -> Option<&'static str> {
+    match ext.to_lowercase().as_str() {
+        "mp3" => Some("audio/mpeg"), "wav" => Some("audio/wav"), "ogg" => Some("audio/ogg"), "m4a" => Some("audio/mp4"), "aac" => Some("audio/aac"), "flac" => Some("audio/flac"), _ => None,
+    }
+}
+
+fn alarm_sound_info(path: &std::path::Path) -> Option<AlarmSoundInfo> {
+    let file_name = path.file_name()?.to_str()?;
+    let (id, rest) = file_name.split_once("__")?;
+    let ext = path.extension()?.to_str()?;
+    let mime = alarm_sound_mime(ext)?;
+    let name = rest.rsplit_once('.').map(|(stem, _)| stem).unwrap_or(rest).replace('_', " ");
+    Some(AlarmSoundInfo { id: id.to_string(), name, bytes: std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0), mime: mime.to_string() })
+}
+
+#[tauri::command]
+fn save_alarm_sound(app: tauri::AppHandle, name: String, data_base64: String) -> CmdResult<AlarmSoundInfo> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let ext = name.rsplit('.').next().unwrap_or_default().to_lowercase();
+    if alarm_sound_mime(&ext).is_none() { return Err("format suara harus mp3, wav, ogg, m4a, aac, atau flac".to_string()); }
+    let bytes = STANDARD.decode(data_base64).map_err(|err| err.to_string())?;
+    if bytes.is_empty() || bytes.len() > 10 * 1024 * 1024 { return Err("ukuran suara alarm harus 1 byte sampai 10 MB".to_string()); }
+    let id = format!("sound-{}", chrono::Utc::now().timestamp_millis());
+    let safe_name: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' { c } else { '_' }).collect();
+    let path = alarm_sound_dir(&app)?.join(format!("{id}__{safe_name}"));
+    std::fs::write(&path, bytes).map_err(|err| err.to_string())?;
+    alarm_sound_info(&path).ok_or_else(|| "suara alarm tersimpan tetapi metadata tidak terbaca".to_string())
+}
+
+#[tauri::command]
+fn list_alarm_sounds(app: tauri::AppHandle) -> CmdResult<Vec<AlarmSoundInfo>> {
+    let mut sounds = Vec::new();
+    for entry in std::fs::read_dir(alarm_sound_dir(&app)?).map_err(|err| err.to_string())? {
+        let entry = entry.map_err(|err| err.to_string())?;
+        if let Some(info) = alarm_sound_info(&entry.path()) { sounds.push(info); }
+    }
+    sounds.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(sounds)
+}
+
+#[tauri::command]
+fn get_alarm_sound_data(app: tauri::AppHandle, id: String) -> CmdResult<String> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') { return Err("id suara tidak valid".to_string()); }
+    for entry in std::fs::read_dir(alarm_sound_dir(&app)?).map_err(|err| err.to_string())? {
+        let path = entry.map_err(|err| err.to_string())?.path();
+        if let Some(info) = alarm_sound_info(&path) {
+            if info.id == id {
+                let bytes = std::fs::read(&path).map_err(|err| err.to_string())?;
+                return Ok(format!("data:{};base64,{}", info.mime, STANDARD.encode(bytes)));
+            }
+        }
+    }
+    Err("suara alarm kustom tidak ditemukan".to_string())
+}
+
+#[tauri::command]
+fn last_panic_log(app: tauri::AppHandle) -> CmdResult<Option<String>> {
+    let data_dir = app.path().app_data_dir().map_err(|err| err.to_string())?;
+    let path = data_dir.join("last_panic.log");
+    match std::fs::read_to_string(path) {
+        Ok(text) if !text.trim().is_empty() => Ok(Some(text.chars().take(20000).collect())),
+        _ => Ok(None),
+    }
+}
+
+#[tauri::command]
+fn location_integrity() -> CmdResult<serde_json::Value> {
+    let raw = android_location::check()?;
+    Ok(serde_json::from_str(&raw).unwrap_or_else(|_| serde_json::json!({ "permission_granted": false, "status": "error", "message": raw.chars().take(500).collect::<String>(), "mock_apps": [] })))
+}
+
+#[tauri::command]
+fn clear_panic_log(app: tauri::AppHandle) -> CmdResult<()> {
+    let data_dir = app.path().app_data_dir().map_err(|err| err.to_string())?;
+    let path = data_dir.join("last_panic.log");
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(err.to_string()),
+    }
 }
 
 #[tauri::command]
@@ -897,6 +1002,16 @@ pub fn run() {
         .setup(|app| {
             let data_dir = app.path().app_data_dir().map_err(|err| err.to_string())?;
             std::fs::create_dir_all(&data_dir).map_err(|err| err.to_string())?;
+            let panic_path = data_dir.join("last_panic.log");
+            std::panic::set_hook(Box::new(move |info| {
+                let payload = if let Some(text) = info.payload().downcast_ref::<&str>() { text.to_string() } else if let Some(text) = info.payload().downcast_ref::<String>() { text.clone() } else { "unknown panic payload".to_string() };
+                let location = info.location().map(|loc| format!("{}:{}:{}", loc.file(), loc.line(), loc.column())).unwrap_or_else(|| "unknown location".to_string());
+                let entry = format!("---\nat={}\nlocation={}\npayload={}\n", chrono::Utc::now().to_rfc3339(), location, payload);
+                let existing = std::fs::read_to_string(&panic_path).unwrap_or_default();
+                let mut combined = format!("{existing}{entry}");
+                if combined.len() > 20000 { combined = combined.chars().skip(combined.chars().count().saturating_sub(20000)).collect(); }
+                let _ = std::fs::write(&panic_path, combined);
+            }));
             let store = Store::open(data_dir.join("nexora.sqlite3")).map_err(|err| err.to_string())?;
             app.manage(AppState { store: Mutex::new(store), ssh_sessions: AsyncMutex::new(HashMap::new()) });
             Ok(())
@@ -909,7 +1024,7 @@ pub fn run() {
             list_watchlist, add_watchlist, update_watchlist, delete_watchlist, list_alerts, save_alert, delete_alert, crypto_overview, crypto_ticker, crypto_klines, crypto_indicators, crypto_trade_plan, crypto_position_size, crypto_ladder, list_trade_journal, save_trade_journal, delete_trade_journal, cve_refresh, export_encrypted_backup, list_encrypted_backups, import_encrypted_backup, network_diagnose, port_scan,
             earthquake_refresh, list_earthquakes, earthquake_distance, weather_fetch,
             list_world_clocks, save_world_clock, delete_world_clock, convert_time,
-            list_events, save_event, delete_event, list_notes, save_note, delete_note, list_tasks, save_task, delete_task, list_alarms, save_alarm, delete_alarm, mark_alarm_fired, set_alarm_pin, alarm_pin_set, verify_alarm_pin, exit_app,
+            list_events, save_event, delete_event, list_notes, save_note, delete_note, list_tasks, save_task, delete_task, list_alarms, save_alarm, delete_alarm, mark_alarm_fired, set_alarm_pin, alarm_pin_set, verify_alarm_pin, exit_app, last_panic_log, clear_panic_log, location_integrity, save_alarm_sound, list_alarm_sounds, get_alarm_sound_data, list_ai_providers, save_ai_provider, delete_ai_provider, ai_chat,
             list_notifications, create_notification, mark_notification_read, clear_notifications
         ])
         .run(tauri::generate_context!())

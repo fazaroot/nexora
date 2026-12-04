@@ -5,6 +5,7 @@ import type { AppInfo, BackupInfo, StorageInfo } from '../lib/types';
 import { bytesLabel } from '../lib/utils';
 import { Logo } from '../components/Logo';
 import { Card, ErrorBox, Field, SectionTitle, StatusPill, SuccessBox } from '../components/ui';
+import { clearClientError, loadClientError } from '../lib/errorLog';
 
 export function SettingsPage({ settings, onSettingsChange, onNavigateDashboard }: { settings: Record<string, string>; onSettingsChange: (next: Record<string, string>) => void; onNavigateDashboard: () => void }) {
   const [storage, setStorage] = useState<StorageInfo | null>(null);
@@ -14,9 +15,11 @@ export function SettingsPage({ settings, onSettingsChange, onNavigateDashboard }
   const [backupPassword, setBackupPassword] = useState('');
   const [backups, setBackups] = useState<BackupInfo[]>([]);
   const [importPath, setImportPath] = useState('');
+  const [panicLog, setPanicLog] = useState<string | null>(null);
+  const clientError = loadClientError() ?? (settings.last_client_error ? (() => { try { return JSON.parse(settings.last_client_error); } catch { return null; } })() : null);
 
   const loadBackups = async () => setBackups(await api.listEncryptedBackups());
-  useEffect(() => { Promise.all([api.storageInfo(), api.appInfo(), api.listEncryptedBackups()]).then(([storageData, infoData, backupData]) => { setStorage(storageData); setInfo(infoData); setBackups(backupData); if (backupData[0]) setImportPath(backupData[0].path); }).catch((err) => setError(String(err))); }, []);
+  useEffect(() => { Promise.all([api.storageInfo(), api.appInfo(), api.listEncryptedBackups(), api.lastPanicLog().catch(() => null)]).then(([storageData, infoData, backupData, panicData]) => { setStorage(storageData); setInfo(infoData); setBackups(backupData); setPanicLog(panicData); if (backupData[0]) setImportPath(backupData[0].path); }).catch((err) => setError(String(err))); }, []);
 
   const update = async (key: string, value: string) => {
     const next = { ...settings, [key]: value };
@@ -95,6 +98,12 @@ export function SettingsPage({ settings, onSettingsChange, onNavigateDashboard }
       <Card>
         <SectionTitle title="Storage" subtitle="SQLite lokal dan integrity check." />
         {storage ? <div className="grid gap-3 md:grid-cols-3"><Metric label="Database" value={storage.database_path} /><Metric label="Ukuran" value={bytesLabel(storage.database_bytes)} /><Metric label="Integrity" value={storage.integrity} />{storage.counts.map(([name, count]) => <Metric key={name} label={name} value={String(count)} />)}</div> : <p className="muted">Memuat storage…</p>}
+      </Card>
+
+      <Card>
+        <SectionTitle title="Log Error Terakhir" subtitle="Error tampilan dan panic Rust terakhir disimpan lokal supaya bisa disalin setelah aplikasi dibuka lagi. Log ini tidak berisi API key atau password." />
+        {clientError ? <div className="glass-soft p-3"><p className="text-sm font-bold">{new Date(clientError.at).toLocaleString('id-ID')} • {clientError.page}</p><pre className="mt-2 whitespace-pre-wrap break-words text-xs [overflow-wrap:anywhere]">{clientError.message}{clientError.stack ? `\n${clientError.stack}` : ''}</pre><div className="mt-3 flex flex-wrap gap-2"><button className="btn" onClick={() => navigator.clipboard?.writeText(JSON.stringify(clientError, null, 2))}>Salin log error</button><button className="btn" onClick={async () => { clearClientError(); await update('client_error_logs', '[]'); await update('last_client_error', ''); await api.clearPanicLog().catch(() => undefined); setPanicLog(null); setSuccess('Log error dibersihkan.'); }}>Bersihkan</button></div></div> : <p className="muted text-sm">Belum ada error tampilan tersimpan.</p>}
+        {panicLog && <div className="glass-soft mt-3 p-3"><p className="text-sm font-bold">Panic Rust terakhir</p><pre className="mt-2 whitespace-pre-wrap break-words text-xs [overflow-wrap:anywhere]">{panicLog}</pre><button className="btn mt-3" onClick={() => navigator.clipboard?.writeText(panicLog)}>Salin panic log</button></div>}
       </Card>
 
       <Card>

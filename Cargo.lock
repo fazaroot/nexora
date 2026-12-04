@@ -2843,8 +2843,9 @@ checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
 
 [[package]]
 name = "nexora"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
+ "base64 0.22.1",
  "chrono",
  "jni",
  "ndk-context",
@@ -2859,7 +2860,7 @@ dependencies = [
 
 [[package]]
 name = "nexora-core"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "aes-gcm",
  "argon2",

@@ -31,6 +31,9 @@
 - Alarm PINs are stored as a salted SHA-256 hash in local settings, never as plaintext. The ringing alarm stop action verifies the PIN before marking the alarm fired.
 - Port Scan is a TCP connect scan for hosts the user owns or is authorized to test; it does not bundle or execute the nmap binary.
 - Full `.nexora` backups are encrypted with a user backup password, but the archive still contains the encrypted vault blobs from SQLite; protect the backup password and file.
+- AI provider API keys are encrypted with the same vault key as VPS secrets and are not returned to the frontend after saving. Saving or using a key requires the vault to be unlocked; chat text is sent only to the provider endpoint the user configured.
+- Client error logs are stored locally, capped, and clearable from the Log Error page. They are intended for diagnosis and should be reviewed before sharing because stack traces can contain page context.
+- Anti Fake GPS reads the device's last known location only after Android location permission is granted, shows the result inside NEXORA, and does not upload coordinates. Android package visibility can limit the visible mock-location app list.
 
 ## Local phone mode
 

@@ -1,6 +1,9 @@
+import { api } from './api';
+
 let audioContext: AudioContext | null = null;
 let timer: number | undefined;
 let oscillators: OscillatorNode[] = [];
+let customAudio: HTMLAudioElement | null = null;
 
 function context() {
   if (!audioContext) audioContext = new AudioContext();
@@ -38,6 +41,15 @@ function playPattern(sound: string) {
 
 export function startAlarmSound(sound: string) {
   stopAlarmSound();
+  if (sound.startsWith('file:')) {
+    void api.getAlarmSoundData(sound.slice(5)).then((dataUrl) => {
+      customAudio = new Audio(dataUrl);
+      customAudio.loop = true;
+      void customAudio.play();
+      navigator.vibrate?.([220, 120, 220, 120, 320]);
+    }).catch(() => playPattern('digital'));
+    return;
+  }
   const ctx = context();
   void ctx.resume();
   playPattern(sound);
@@ -51,10 +63,15 @@ export function stopAlarmSound() {
     try { oscillator.stop(); } catch { /* already stopped */ }
   }
   oscillators = [];
+  if (customAudio) { customAudio.pause(); customAudio.currentTime = 0; customAudio = null; }
   navigator.vibrate?.(0);
 }
 
 export function previewAlarmSound(sound: string) {
+  if (sound.startsWith('file:')) {
+    void api.getAlarmSoundData(sound.slice(5)).then((dataUrl) => { const audio = new Audio(dataUrl); void audio.play(); window.setTimeout(() => audio.pause(), 4000); });
+    return;
+  }
   const ctx = context();
   void ctx.resume();
   playPattern(sound);

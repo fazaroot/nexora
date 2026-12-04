@@ -1,5 +1,6 @@
 import { Component, type ReactNode } from 'react';
 import { AlertTriangle, CheckCircle2, Info, Loader2 } from 'lucide-react';
+import { saveClientError } from '../lib/errorLog';
 
 export function Card({ children, className = '' }: { children: ReactNode; className?: string }) {
   return <section className={`glass min-w-0 overflow-hidden p-4 sm:p-5 ${className}`}>{children}</section>;
@@ -8,6 +9,7 @@ export function Card({ children, className = '' }: { children: ReactNode; classN
 export class ErrorBoundary extends Component<{ children: ReactNode }, { error: string }> {
   state = { error: '' };
   static getDerivedStateFromError(error: unknown) { return { error: String(error) }; }
+  componentDidCatch(error: unknown) { saveClientError(error instanceof Error ? error.message : String(error), error instanceof Error ? error.stack : undefined, 'react-render'); }
   render() {
     if (!this.state.error) return this.props.children;
     return <div className="glass p-5"><h2 className="text-lg font-extrabold">NEXORA mengalami error tampilan</h2><p className="muted mt-2 break-words text-sm [overflow-wrap:anywhere]">{this.state.error}</p><button className="btn btn-primary mt-4" onClick={() => window.location.reload()}>Muat ulang aplikasi</button></div>;

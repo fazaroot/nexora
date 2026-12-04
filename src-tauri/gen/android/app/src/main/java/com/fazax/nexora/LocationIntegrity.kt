@@ -1,0 +1,75 @@
+package com.fazax.nexora
+
+import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationManager
+import android.os.Build
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import org.json.JSONArray
+import org.json.JSONObject
+
+object LocationIntegrity {
+    @Suppress("DEPRECATION")
+    @JvmStatic
+    fun check(activity: Activity): String {
+        val fine = ContextCompat.checkSelfPermission(activity, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val coarse = ContextCompat.checkSelfPermission(activity, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!fine && !coarse) {
+            ActivityCompat.requestPermissions(activity, arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), 4242)
+            return JSONObject().put("permission_granted", false).put("status", "permission_requested").put("message", "Izin lokasi diminta. Setujui izin lalu tekan cek lagi.").put("mock_apps", mockApps(activity)).toString()
+        }
+        val manager = activity.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER)
+        var best: Location? = null
+        for (provider in providers) {
+            try {
+                val location = manager.getLastKnownLocation(provider)
+                if (location != null && (best == null || location.time > best.time)) best = location
+            } catch (_: SecurityException) {
+            } catch (_: IllegalArgumentException) {
+            }
+        }
+        val result = JSONObject()
+        result.put("permission_granted", true)
+        result.put("mock_apps", mockApps(activity))
+        if (best == null) {
+            result.put("status", "unavailable")
+            result.put("message", "Lokasi terakhir belum tersedia. Nyalakan GPS, buka aplikasi peta sebentar, lalu cek lagi.")
+            return result.toString()
+        }
+        val isMock = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) best.isMock else best.isFromMockProvider
+        result.put("status", if (isMock) "mock_detected" else "no_mock_detected")
+        result.put("is_mock", isMock)
+        result.put("provider", best.provider ?: "unknown")
+        result.put("latitude", best.latitude)
+        result.put("longitude", best.longitude)
+        result.put("accuracy_m", if (best.hasAccuracy()) best.accuracy.toDouble() else JSONObject.NULL)
+        result.put("speed_mps", if (best.hasSpeed()) best.speed.toDouble() else JSONObject.NULL)
+        result.put("bearing_deg", if (best.hasBearing()) best.bearing.toDouble() else JSONObject.NULL)
+        result.put("altitude_m", if (best.hasAltitude()) best.altitude else JSONObject.NULL)
+        result.put("time_ms", best.time)
+        result.put("age_seconds", ((System.currentTimeMillis() - best.time).coerceAtLeast(0) / 1000))
+        result.put("message", if (isMock) "Android menandai lokasi ini sebagai mock/fake GPS." else "Android tidak menandai lokasi terakhir ini sebagai mock. Ini indikator perangkat, bukan bukti mutlak.")
+        return result.toString()
+    }
+
+    private fun mockApps(activity: Activity): JSONArray {
+        val apps = JSONArray()
+        try {
+            val packages = activity.packageManager.getInstalledPackages(PackageManager.GET_PERMISSIONS)
+            for (info in packages) {
+                val permissions = info.requestedPermissions ?: continue
+                if (permissions.contains(Manifest.permission.ACCESS_MOCK_LOCATION)) {
+                    apps.put(info.packageName)
+                    if (apps.length() >= 20) break
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return apps
+    }
+}

@@ -55,6 +55,7 @@ export function CryptoPage() {
   const [success, setSuccess] = useState('');
   const reconnectRef = useRef(0);
   const lastTickRef = useRef(0);
+  const lastKlineUpdateRef = useRef(0);
 
   const tickerMap = useMemo(() => new Map(overview?.tickers.map((ticker) => [ticker.symbol, ticker]) ?? []), [overview]);
   const selectedTicker: Ticker24h | undefined = tickerMap.get(selectedSymbol);
@@ -113,7 +114,10 @@ export function CryptoPage() {
           if (Number.isFinite(price)) {
             setLive({ price, change: open ? ((price - open) / open) * 100 : 0, at: now });
             setLivePoints((current) => [...current.slice(-119), { price, at: now }]);
-            setKlines((current) => current.length ? current.map((kline, index) => index === current.length - 1 ? { ...kline, close: price, high: Math.max(kline.high, price), low: Math.min(kline.low, price) } : kline) : current);
+            if (now - lastKlineUpdateRef.current >= 5000) {
+              lastKlineUpdateRef.current = now;
+              setKlines((current) => current.length ? current.map((kline, index) => index === current.length - 1 ? { ...kline, close: price, high: Math.max(kline.high, price), low: Math.min(kline.low, price) } : kline) : current);
+            }
           }
         } catch { /* ignore malformed tick */ }
       };
@@ -155,7 +159,11 @@ export function CryptoPage() {
   };
 
   useEffect(() => { if (currentPrice && !entryPrice) setEntryPrice(String(currentPrice)); }, [currentPrice, entryPrice]);
-  useEffect(() => { if (currentPrice) calculateTrade().catch(() => undefined); }, [tradeMode, tradeSide, margin, entryPrice, tpPrice, slPrice, leverage, feePercent, maintenancePercent, accountBalance, riskPercent, ladderSteps, ladderSpacing, currentPrice]);
+  useEffect(() => {
+    if (!currentPrice || document.hidden) return;
+    const timer = window.setTimeout(() => { calculateTrade().catch(() => undefined); }, 3000);
+    return () => window.clearTimeout(timer);
+  }, [tradeMode, tradeSide, margin, entryPrice, tpPrice, slPrice, leverage, feePercent, maintenancePercent, accountBalance, riskPercent, ladderSteps, ladderSpacing, currentPrice]);
 
   return (
     <div className="space-y-4">
