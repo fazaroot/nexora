@@ -46,10 +46,10 @@ fn call_biometric(method: &str, arg: Option<&str>) -> Result<String, String> {
     let context = ndk_context::android_context();
     let vm = unsafe { JavaVM::from_raw(context.vm().cast()) }.map_err(|err| err.to_string())?;
     let mut env = vm.attach_current_thread().map_err(|err| err.to_string())?;
-    let activity = unsafe { JObject::from_raw(context.context().cast()) };
+    let android_context = unsafe { JObject::from_raw(context.context().cast()) };
 
     let class_loader = env
-        .call_method(&activity, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])
+        .call_method(&android_context, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])
         .map_err(|err| err.to_string())?
         .l()
         .map_err(|err| err.to_string())?;
@@ -66,11 +66,11 @@ fn call_biometric(method: &str, arg: Option<&str>) -> Result<String, String> {
         env.call_static_method(
             &clazz,
             method,
-            "(Landroid/app/Activity;Ljava/lang/String;)Ljava/lang/String;",
-            &[JValue::Object(&activity), JValue::Object(&value_string)],
+            "(Landroid/content/Context;Ljava/lang/String;)Ljava/lang/String;",
+            &[JValue::Object(&android_context), JValue::Object(&value_string)],
         )
     } else {
-        env.call_static_method(&clazz, method, "(Landroid/app/Activity;)Ljava/lang/String;", &[JValue::Object(&activity)])
+        env.call_static_method(&clazz, method, "(Landroid/content/Context;)Ljava/lang/String;", &[JValue::Object(&android_context)])
     }
     .map_err(|err| err.to_string())?
     .l()

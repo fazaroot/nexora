@@ -1,7 +1,6 @@
 package com.fazax.nexora
 
 import android.Manifest
-import android.app.Activity
 import android.content.Context
 import android.content.pm.PackageManager
 import android.location.Location
@@ -15,14 +14,18 @@ import org.json.JSONObject
 object LocationIntegrity {
     @Suppress("DEPRECATION")
     @JvmStatic
-    fun check(activity: Activity): String {
-        val fine = ContextCompat.checkSelfPermission(activity, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        val coarse = ContextCompat.checkSelfPermission(activity, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+    fun check(context: Context): String {
+        val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val coarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
         if (!fine && !coarse) {
-            ActivityCompat.requestPermissions(activity, arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), 4242)
-            return JSONObject().put("permission_granted", false).put("status", "permission_requested").put("message", "Izin lokasi diminta. Setujui izin lalu tekan cek lagi.").put("mock_apps", mockApps(activity)).toString()
+            val activity = ActivityRegistry.current()
+            if (activity != null) {
+                ActivityCompat.requestPermissions(activity, arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), 4242)
+                return JSONObject().put("permission_granted", false).put("status", "permission_requested").put("message", "Izin lokasi diminta. Setujui izin lalu tekan cek lagi.").put("mock_apps", mockApps(context)).toString()
+            }
+            return JSONObject().put("permission_granted", false).put("status", "permission_missing").put("message", "Izin lokasi belum diberikan dan Activity NEXORA belum siap untuk meminta izin.").put("mock_apps", mockApps(context)).toString()
         }
-        val manager = activity.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        val manager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
         val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER)
         var best: Location? = null
         for (provider in providers) {
@@ -35,7 +38,7 @@ object LocationIntegrity {
         }
         val result = JSONObject()
         result.put("permission_granted", true)
-        result.put("mock_apps", mockApps(activity))
+        result.put("mock_apps", mockApps(context))
         if (best == null) {
             result.put("status", "unavailable")
             result.put("message", "Lokasi terakhir belum tersedia. Nyalakan GPS, buka aplikasi peta sebentar, lalu cek lagi.")
@@ -57,10 +60,10 @@ object LocationIntegrity {
         return result.toString()
     }
 
-    private fun mockApps(activity: Activity): JSONArray {
+    private fun mockApps(context: Context): JSONArray {
         val apps = JSONArray()
         try {
-            val packages = activity.packageManager.getInstalledPackages(PackageManager.GET_PERMISSIONS)
+            val packages = context.packageManager.getInstalledPackages(PackageManager.GET_PERMISSIONS)
             for (info in packages) {
                 val permissions = info.requestedPermissions ?: continue
                 if (permissions.contains("android.permission.ACCESS_MOCK_LOCATION")) {

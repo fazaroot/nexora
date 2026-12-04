@@ -1,6 +1,5 @@
 package com.fazax.nexora
 
-import android.app.Activity
 import android.content.Context
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
@@ -28,11 +27,11 @@ object BiometricVault {
     private const val PREF_ENABLED = "enabled"
 
     @JvmStatic
-    fun status(activity: Activity): String {
+    fun status(context: Context): String {
         return try {
-            val manager = BiometricManager.from(activity)
+            val manager = BiometricManager.from(context)
             val result = manager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)
-            val prefs = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             JSONObject()
                 .put("available", result == BiometricManager.BIOMETRIC_SUCCESS)
                 .put("enabled", prefs.getBoolean(PREF_ENABLED, false) && prefs.contains(PREF_WRAPPED_KEY) && keyExists())
@@ -44,9 +43,9 @@ object BiometricVault {
     }
 
     @JvmStatic
-    fun enable(activity: Activity, vaultKeyBase64: String): String {
+    fun enable(context: Context, vaultKeyBase64: String): String {
         return try {
-            val fragmentActivity = activity as? FragmentActivity ?: return errorJson("Activity does not support BiometricPrompt")
+            val fragmentActivity = ActivityRegistry.currentFragmentActivity() ?: return errorJson("Activity NEXORA belum siap untuk BiometricPrompt")
             val vaultKey = Base64.decode(vaultKeyBase64, Base64.NO_WRAP)
             if (vaultKey.size != 32) return errorJson("Vault key length is invalid")
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -54,7 +53,7 @@ object BiometricVault {
             val result = authenticate(fragmentActivity, cipher, "Aktifkan biometric NEXORA", "Konfirmasi untuk melindungi vault VPS")
             val authedCipher = result.cipher ?: return errorJson(result.error ?: "Biometric authentication failed")
             val encrypted = authedCipher.doFinal(vaultKey)
-            activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                 .putString(PREF_WRAPPED_KEY, Base64.encodeToString(encrypted, Base64.NO_WRAP))
                 .putString(PREF_IV, Base64.encodeToString(authedCipher.iv, Base64.NO_WRAP))
                 .putBoolean(PREF_ENABLED, true)
@@ -66,10 +65,10 @@ object BiometricVault {
     }
 
     @JvmStatic
-    fun unlock(activity: Activity): String {
+    fun unlock(context: Context): String {
         return try {
-            val fragmentActivity = activity as? FragmentActivity ?: return errorJson("Activity does not support BiometricPrompt")
-            val prefs = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val fragmentActivity = ActivityRegistry.currentFragmentActivity() ?: return errorJson("Activity NEXORA belum siap untuk BiometricPrompt")
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             val wrapped = prefs.getString(PREF_WRAPPED_KEY, null) ?: return errorJson("Biometric vault is not enabled")
             val iv = prefs.getString(PREF_IV, null) ?: return errorJson("Biometric vault IV is missing")
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -84,9 +83,9 @@ object BiometricVault {
     }
 
     @JvmStatic
-    fun disable(activity: Activity): String {
+    fun disable(context: Context): String {
         return try {
-            activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
             val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
             if (keyStore.containsAlias(KEY_ALIAS)) keyStore.deleteEntry(KEY_ALIAS)
             JSONObject().put("ok", true).put("enabled", false).toString()
