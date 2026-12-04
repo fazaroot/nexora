@@ -2,8 +2,11 @@ import { api } from './api';
 
 let audioContext: AudioContext | null = null;
 let timer: number | undefined;
+let previewTimer: number | undefined;
 let oscillators: OscillatorNode[] = [];
 let customAudio: HTMLAudioElement | null = null;
+let customBufferSource: AudioBufferSourceNode | null = null;
+let customObjectUrl: string | null = null;
 
 function context() {
   if (!audioContext) audioContext = new AudioContext();
@@ -39,15 +42,81 @@ function playPattern(sound: string) {
   navigator.vibrate?.([220, 120, 220, 120, 320]);
 }
 
+function stopCustomPlayback() {
+  if (previewTimer) window.clearTimeout(previewTimer);
+  previewTimer = undefined;
+  if (customBufferSource) {
+    try { customBufferSource.stop(); } catch { /* already stopped */ }
+    customBufferSource = null;
+  }
+  if (customAudio) {
+    customAudio.pause();
+    customAudio.currentTime = 0;
+    customAudio = null;
+  }
+  if (customObjectUrl) {
+    URL.revokeObjectURL(customObjectUrl);
+    customObjectUrl = null;
+  }
+}
+
+function dataUrlToBytes(dataUrl: string): { mime: string; bytes: Uint8Array } {
+  const match = /^data:([^;,]+);base64,([\s\S]*)$/.exec(dataUrl);
+  if (!match) throw new Error('Data suara kustom tidak valid.');
+  const binary = atob(match[2].replace(/\s/g, ''));
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  if (!bytes.length) throw new Error('File suara kustom kosong.');
+  return { mime: match[1], bytes };
+}
+
+async function playCustomSound(sound: string, loop: boolean, preview: boolean) {
+  const ctx = context();
+  await ctx.resume().catch(() => undefined);
+  const dataUrl = await api.getAlarmSoundData(sound.slice(5));
+  const { mime, bytes } = dataUrlToBytes(dataUrl);
+  const arrayBuffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+
+  try {
+    const buffer = await ctx.decodeAudioData(arrayBuffer.slice(0));
+    stopCustomPlayback();
+    const source = ctx.createBufferSource();
+    const gain = ctx.createGain();
+    source.buffer = buffer;
+    source.loop = loop;
+    gain.gain.value = 1;
+    source.connect(gain).connect(ctx.destination);
+    customBufferSource = source;
+    source.onended = () => { if (customBufferSource === source) customBufferSource = null; };
+    source.start();
+    if (preview) {
+      previewTimer = window.setTimeout(() => {
+        try { source.stop(); } catch { /* already stopped */ }
+        if (customBufferSource === source) customBufferSource = null;
+      }, 4000);
+    }
+    navigator.vibrate?.([220, 120, 220, 120, 320]);
+    return;
+  } catch {
+    stopCustomPlayback();
+    const blob = new Blob([arrayBuffer], { type: mime });
+    customObjectUrl = URL.createObjectURL(blob);
+    customAudio = new Audio(customObjectUrl);
+    customAudio.loop = loop;
+    customAudio.preload = 'auto';
+    await customAudio.play();
+    if (preview) previewTimer = window.setTimeout(stopCustomPlayback, 4000);
+    navigator.vibrate?.([220, 120, 220, 120, 320]);
+  }
+}
+
 export function startAlarmSound(sound: string) {
   stopAlarmSound();
   if (sound.startsWith('file:')) {
-    void api.getAlarmSoundData(sound.slice(5)).then((dataUrl) => {
-      customAudio = new Audio(dataUrl);
-      customAudio.loop = true;
-      void customAudio.play();
-      navigator.vibrate?.([220, 120, 220, 120, 320]);
-    }).catch(() => playPattern('digital'));
+    void playCustomSound(sound, true, false).catch(() => {
+      playPattern('digital');
+      timer = window.setInterval(() => playPattern('digital'), 1800);
+    });
     return;
   }
   const ctx = context();
@@ -63,16 +132,17 @@ export function stopAlarmSound() {
     try { oscillator.stop(); } catch { /* already stopped */ }
   }
   oscillators = [];
-  if (customAudio) { customAudio.pause(); customAudio.currentTime = 0; customAudio = null; }
+  stopCustomPlayback();
   navigator.vibrate?.(0);
 }
 
-export function previewAlarmSound(sound: string) {
+export async function previewAlarmSound(sound: string) {
+  stopAlarmSound();
   if (sound.startsWith('file:')) {
-    void api.getAlarmSoundData(sound.slice(5)).then((dataUrl) => { const audio = new Audio(dataUrl); void audio.play(); window.setTimeout(() => audio.pause(), 4000); });
+    await playCustomSound(sound, false, true);
     return;
   }
   const ctx = context();
-  void ctx.resume();
+  await ctx.resume().catch(() => undefined);
   playPattern(sound);
 }
