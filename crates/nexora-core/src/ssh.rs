@@ -23,6 +23,22 @@ pub struct ExecOutput {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct SftpEntry {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub size_bytes: u64,
+    pub modified_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SftpList {
+    pub path: String,
+    pub entries: Vec<SftpEntry>,
+    pub host_fingerprint: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct SshTestResult {
     pub connected: bool,
     pub host_fingerprint: String,
@@ -134,6 +150,86 @@ pub async fn exec(server: &VpsServer, auth: &SshAuth, expected_fingerprint: Opti
         exit_status,
         host_fingerprint: fingerprint,
     })
+}
+
+async fn sftp_session(server: &VpsServer, auth: &SshAuth, expected_fingerprint: Option<String>) -> Result<(client::Handle<ClientHandler>, russh_sftp::client::SftpSession, String)> {
+    let (session, fingerprint) = connect(server, auth, expected_fingerprint).await?;
+    let channel = session.channel_open_session().await.map_err(|err| NexoraError::Ssh(err.to_string()))?;
+    channel.request_subsystem(true, "sftp").await.map_err(|err| NexoraError::Ssh(err.to_string()))?;
+    let sftp = russh_sftp::client::SftpSession::new(channel.into_stream()).await.map_err(|err| NexoraError::Ssh(format!("SFTP failed: {err}")))?;
+    Ok((session, sftp, fingerprint))
+}
+
+fn validate_remote_path(path: &str) -> Result<String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') {
+        return Err(NexoraError::Validation("remote path is required".to_string()));
+    }
+    Ok(trimmed.to_string())
+}
+
+pub async fn sftp_list(server: &VpsServer, auth: &SshAuth, expected_fingerprint: Option<String>, path: &str) -> Result<SftpList> {
+    let path = validate_remote_path(path)?;
+    let (session, sftp, fingerprint) = sftp_session(server, auth, expected_fingerprint).await?;
+    let canonical = sftp.canonicalize(path.clone()).await.unwrap_or(path);
+    let mut entries = Vec::new();
+    for entry in sftp.read_dir(canonical.clone()).await.map_err(|err| NexoraError::Ssh(format!("SFTP list failed: {err}")))? {
+        let metadata = entry.metadata();
+        entries.push(SftpEntry {
+            name: entry.file_name(),
+            path: entry.path(),
+            is_dir: metadata.file_type().is_dir(),
+            size_bytes: metadata.len(),
+            modified_at: metadata.modified().ok().map(|time| chrono::DateTime::<chrono::Utc>::from(time).to_rfc3339()),
+        });
+        if entries.len() >= 500 { break; }
+    }
+    entries.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+    let _ = sftp.close().await;
+    let _ = session.disconnect(Disconnect::ByApplication, "NEXORA SFTP complete", "en").await;
+    Ok(SftpList { path: canonical, entries, host_fingerprint: fingerprint })
+}
+
+pub async fn sftp_download(server: &VpsServer, auth: &SshAuth, expected_fingerprint: Option<String>, remote_path: &str) -> Result<(Vec<u8>, String)> {
+    let remote_path = validate_remote_path(remote_path)?;
+    let (session, sftp, fingerprint) = sftp_session(server, auth, expected_fingerprint).await?;
+    let metadata = sftp.metadata(remote_path.clone()).await.map_err(|err| NexoraError::Ssh(format!("SFTP metadata failed: {err}")))?;
+    if metadata.file_type().is_dir() {
+        return Err(NexoraError::Validation("remote path is a directory".to_string()));
+    }
+    if metadata.len() > 25 * 1024 * 1024 {
+        return Err(NexoraError::Validation("SFTP download is limited to 25 MB in NEXORA".to_string()));
+    }
+    let bytes = sftp.read(remote_path).await.map_err(|err| NexoraError::Ssh(format!("SFTP download failed: {err}")))?;
+    let _ = sftp.close().await;
+    let _ = session.disconnect(Disconnect::ByApplication, "NEXORA SFTP complete", "en").await;
+    Ok((bytes, fingerprint))
+}
+
+pub async fn sftp_upload(server: &VpsServer, auth: &SshAuth, expected_fingerprint: Option<String>, remote_path: &str, bytes: &[u8]) -> Result<String> {
+    let remote_path = validate_remote_path(remote_path)?;
+    if bytes.len() > 25 * 1024 * 1024 {
+        return Err(NexoraError::Validation("SFTP upload is limited to 25 MB in NEXORA".to_string()));
+    }
+    let (session, sftp, fingerprint) = sftp_session(server, auth, expected_fingerprint).await?;
+    sftp.write(remote_path, bytes).await.map_err(|err| NexoraError::Ssh(format!("SFTP upload failed: {err}")))?;
+    let _ = sftp.close().await;
+    let _ = session.disconnect(Disconnect::ByApplication, "NEXORA SFTP complete", "en").await;
+    Ok(fingerprint)
+}
+
+pub async fn cron_get(server: &VpsServer, auth: &SshAuth, expected_fingerprint: Option<String>) -> Result<ExecOutput> {
+    exec(server, auth, expected_fingerprint, "crontab -l 2>/dev/null || true").await
+}
+
+pub async fn cron_set(server: &VpsServer, auth: &SshAuth, expected_fingerprint: Option<String>, content: &str) -> Result<ExecOutput> {
+    if content.len() > 64 * 1024 {
+        return Err(NexoraError::Validation("crontab content is too large".to_string()));
+    }
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let encoded = STANDARD.encode(content.as_bytes());
+    let command = format!("tmp=$(mktemp); printf %s '{encoded}' | base64 -d > \"$tmp\"; crontab -l > \"$HOME/.nexora-crontab-backup-$(date +%Y%m%d%H%M%S)\" 2>/dev/null || true; crontab \"$tmp\"; status=$?; rm -f \"$tmp\"; if [ $status -eq 0 ]; then echo 'Crontab tersimpan. Backup lama dibuat di home bila crontab sebelumnya ada.'; else echo 'Gagal menyimpan crontab' >&2; fi; exit $status");
+    exec(server, auth, expected_fingerprint, &command).await
 }
 
 pub struct SshSession {

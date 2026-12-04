@@ -1,13 +1,15 @@
 import { useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import jsQR from 'jsqr';
+import { api } from '../lib/api';
+import type { NetworkDiagnosticResult } from '../lib/types';
 import { Card, ErrorBox, Field, SectionTitle, SuccessBox } from '../components/ui';
 import { bytesLabel } from '../lib/utils';
 
-type ToolId = 'converter' | 'calculator' | 'password' | 'json' | 'base64' | 'timestamp' | 'text' | 'network' | 'qr' | 'file';
+type ToolId = 'converter' | 'calculator' | 'password' | 'json' | 'base64' | 'timestamp' | 'text' | 'network' | 'netdiag' | 'qr' | 'file';
 
 const tools: { id: ToolId; label: string }[] = [
-  { id: 'converter', label: 'Unit Converter' }, { id: 'calculator', label: 'Calculator' }, { id: 'password', label: 'Password Generator' }, { id: 'json', label: 'JSON Formatter' }, { id: 'base64', label: 'Base64' }, { id: 'timestamp', label: 'Timestamp' }, { id: 'text', label: 'Text Tools' }, { id: 'network', label: 'Network Info' }, { id: 'qr', label: 'QR Tools' }, { id: 'file', label: 'File Info' },
+  { id: 'converter', label: 'Unit Converter' }, { id: 'calculator', label: 'Calculator' }, { id: 'password', label: 'Password Generator' }, { id: 'json', label: 'JSON Formatter' }, { id: 'base64', label: 'Base64' }, { id: 'timestamp', label: 'Timestamp' }, { id: 'text', label: 'Text Tools' }, { id: 'network', label: 'Network Info' }, { id: 'netdiag', label: 'Network Diagnostic' }, { id: 'qr', label: 'QR Tools' }, { id: 'file', label: 'File Info' },
 ];
 
 export function UtilitiesPage() {
@@ -26,6 +28,7 @@ export function UtilitiesPage() {
       {tool === 'timestamp' && <TimestampTool />}
       {tool === 'text' && <TextTools />}
       {tool === 'network' && <NetworkInfo />}
+      {tool === 'netdiag' && <NetworkDiagnostic />}
       {tool === 'qr' && <QrTools />}
       {tool === 'file' && <FileInfo />}
     </div>
@@ -123,6 +126,15 @@ function TextTools() {
 function NetworkInfo() {
   const connection = (navigator as any).connection;
   return <Card><SectionTitle title="Network Information" subtitle="Info dari browser/WebView perangkat; tidak ada request eksternal." /><div className="grid gap-3 md:grid-cols-2"><Metric label="Online" value={navigator.onLine ? 'Ya' : 'Tidak'} /><Metric label="Effective type" value={connection?.effectiveType ?? 'Tidak tersedia'} /><Metric label="Downlink" value={connection?.downlink ? `${connection.downlink} Mbps` : 'Tidak tersedia'} /><Metric label="RTT" value={connection?.rtt ? `${connection.rtt} ms` : 'Tidak tersedia'} /><Metric label="Timezone" value={Intl.DateTimeFormat().resolvedOptions().timeZone} /><Metric label="Bahasa" value={navigator.language} /></div><p className="muted mt-4 break-all text-sm">User agent: {navigator.userAgent}</p></Card>;
+}
+
+function NetworkDiagnostic() {
+  const [host, setHost] = useState('example.com');
+  const [port, setPort] = useState('443');
+  const [result, setResult] = useState<NetworkDiagnosticResult | null>(null);
+  const [error, setError] = useState('');
+  const run = async () => { try { setError(''); setResult(await api.networkDiagnose(host, Number(port))); } catch (err) { setError(String(err)); } };
+  return <Card><SectionTitle title="Network Diagnostic" subtitle="DNS A/AAAA dari resolver perangkat, TCP port checker, dan cek HTTPS untuk port 443. Tanggal kedaluwarsa sertifikat SSL belum dibaca di versi ini." />{error && <ErrorBox message={error} />}<div className="grid gap-3 md:grid-cols-[1fr_160px_auto]"><Field label="Host / domain"><input className="input" value={host} onChange={(e) => setHost(e.target.value)} placeholder="example.com" /></Field><Field label="Port TCP"><input className="input" type="number" value={port} onChange={(e) => setPort(e.target.value)} /></Field><div className="flex items-end"><button className="btn btn-primary" onClick={run}>Cek</button></div></div>{result && <div className="mt-4 grid gap-3 md:grid-cols-2"><Metric label="Target" value={result.target} /><Metric label="TCP" value={result.tcp_open ? `Terbuka • ${result.tcp_latency_ms ?? '—'} ms` : 'Tertutup / gagal'} /><Metric label="DNS" value={result.dns_addresses.join(', ')} /><Metric label="HTTPS" value={result.https_ok === null ? 'Tidak dicek' : result.https_ok ? `OK • HTTP ${result.http_status ?? '—'}` : 'Gagal'} /><div className="glass-soft p-3 md:col-span-2"><p className="faint text-xs font-bold uppercase">Pesan</p><p className="mt-1">{result.message}</p><p className="faint mt-1 text-xs">Dicek {new Date(result.checked_at).toLocaleString('id-ID')}</p></div></div>}</Card>;
 }
 
 function QrTools() {

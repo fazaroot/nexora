@@ -456,6 +456,102 @@ impl Store {
         if only_read { self.conn.execute("DELETE FROM notifications WHERE read=1", [])?; } else { self.conn.execute("DELETE FROM notifications", [])?; }
         Ok(())
     }
+
+    pub fn list_ssh_snippets(&self) -> Result<Vec<SshSnippet>> {
+        let mut stmt = self.conn.prepare("SELECT id,name,command,created_at,updated_at FROM ssh_snippets ORDER BY name")?;
+        let rows = stmt.query_map([], |row| Ok(SshSnippet { id: row.get(0)?, name: row.get(1)?, command: row.get(2)?, created_at: row.get(3)?, updated_at: row.get(4)? }))?;
+        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+
+    pub fn save_ssh_snippet(&mut self, input: SshSnippetInput) -> Result<SshSnippet> {
+        let name = required(&input.name, "snippet name")?;
+        let command = required(&input.command, "snippet command")?;
+        let snippet_id = input.id.clone().unwrap_or_else(id);
+        let timestamp = now();
+        self.conn.execute(
+            "INSERT INTO ssh_snippets(id,name,command,created_at,updated_at) VALUES(?1,?2,?3,?4,?4) ON CONFLICT(id) DO UPDATE SET name=excluded.name,command=excluded.command,updated_at=excluded.updated_at",
+            params![snippet_id, name, command, timestamp],
+        )?;
+        Ok(self.conn.query_row("SELECT id,name,command,created_at,updated_at FROM ssh_snippets WHERE id=?1", params![snippet_id], |row| Ok(SshSnippet { id: row.get(0)?, name: row.get(1)?, command: row.get(2)?, created_at: row.get(3)?, updated_at: row.get(4)? }))?)
+    }
+
+    pub fn delete_ssh_snippet(&mut self, snippet_id: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM ssh_snippets WHERE id=?1", params![snippet_id])?;
+        Ok(())
+    }
+
+    pub fn list_trade_journal(&self) -> Result<Vec<TradeJournalEntry>> {
+        let mut stmt = self.conn.prepare("SELECT id,symbol,mode,side,margin_usdt,entry_price,take_profit_price,stop_loss_price,leverage,quantity,risk_reward,reason,outcome,pnl_usdt,created_at,updated_at FROM trade_journal ORDER BY created_at DESC LIMIT 200")?;
+        let rows = stmt.query_map([], map_trade_journal)?;
+        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+
+    pub fn save_trade_journal(&mut self, input: TradeJournalInput) -> Result<TradeJournalEntry> {
+        if !["spot", "futures"].contains(&input.mode.as_str()) { return Err(NexoraError::Validation("mode must be spot or futures".to_string())); }
+        if !["long", "short"].contains(&input.side.as_str()) { return Err(NexoraError::Validation("side must be long or short".to_string())); }
+        if !["open", "win", "loss", "breakeven"].contains(&input.outcome.as_str()) { return Err(NexoraError::Validation("outcome must be open, win, loss, or breakeven".to_string())); }
+        let symbol = crate::crypto::normalize_symbol(&input.symbol)?;
+        let entry_id = input.id.clone().unwrap_or_else(id);
+        let timestamp = now();
+        self.conn.execute(
+            "INSERT INTO trade_journal(id,symbol,mode,side,margin_usdt,entry_price,take_profit_price,stop_loss_price,leverage,quantity,risk_reward,reason,outcome,pnl_usdt,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?15) ON CONFLICT(id) DO UPDATE SET symbol=excluded.symbol,mode=excluded.mode,side=excluded.side,margin_usdt=excluded.margin_usdt,entry_price=excluded.entry_price,take_profit_price=excluded.take_profit_price,stop_loss_price=excluded.stop_loss_price,leverage=excluded.leverage,quantity=excluded.quantity,risk_reward=excluded.risk_reward,reason=excluded.reason,outcome=excluded.outcome,pnl_usdt=excluded.pnl_usdt,updated_at=excluded.updated_at",
+            params![entry_id, symbol, input.mode, input.side, input.margin_usdt, input.entry_price, input.take_profit_price, input.stop_loss_price, input.leverage, input.quantity, input.risk_reward, input.reason, input.outcome, input.pnl_usdt, timestamp],
+        )?;
+        Ok(self.conn.query_row("SELECT id,symbol,mode,side,margin_usdt,entry_price,take_profit_price,stop_loss_price,leverage,quantity,risk_reward,reason,outcome,pnl_usdt,created_at,updated_at FROM trade_journal WHERE id=?1", params![entry_id], map_trade_journal)?)
+    }
+
+    pub fn delete_trade_journal(&mut self, entry_id: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM trade_journal WHERE id=?1", params![entry_id])?;
+        Ok(())
+    }
+
+    pub fn export_encrypted_backup(&mut self, password: &str) -> Result<BackupInfo> {
+        if self.path.as_os_str() == ":memory:" { return Err(NexoraError::Validation("backup requires a file database".to_string())); }
+        self.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
+        let bytes = std::fs::read(&self.path)?;
+        let archive = crate::backup::encrypt_backup(password, &bytes)?;
+        let dir = self.path.parent().map(|parent| parent.join("backups")).unwrap_or_else(|| PathBuf::from("backups"));
+        std::fs::create_dir_all(&dir)?;
+        let stamp = Utc::now().format("%Y%m%d-%H%M%S");
+        let path = dir.join(format!("nexora-{stamp}.nexora"));
+        std::fs::write(&path, &archive)?;
+        Ok(BackupInfo { path: path.display().to_string(), bytes: archive.len() as u64, created_at: now(), restart_required: false, message: "Backup terenkripsi dibuat dari database SQLite termasuk vault terenkripsi di dalamnya.".to_string() })
+    }
+
+    pub fn list_encrypted_backups(&self) -> Result<Vec<BackupInfo>> {
+        let dir = self.path.parent().map(|parent| parent.join("backups")).unwrap_or_else(|| PathBuf::from("backups"));
+        let mut backups = Vec::new();
+        if dir.exists() {
+            for entry in std::fs::read_dir(dir)? {
+                let entry = entry?;
+                let path = entry.path();
+                if path.extension().and_then(|v| v.to_str()) == Some("nexora") {
+                    let metadata = entry.metadata()?;
+                    backups.push(BackupInfo { path: path.display().to_string(), bytes: metadata.len(), created_at: metadata.modified().map(|time| chrono::DateTime::<Utc>::from(time).to_rfc3339()).unwrap_or_default(), restart_required: false, message: String::new() });
+                }
+            }
+        }
+        backups.sort_by(|a, b| b.path.cmp(&a.path));
+        Ok(backups)
+    }
+
+    pub fn import_encrypted_backup(&mut self, path: &str, password: &str) -> Result<BackupInfo> {
+        if self.path.as_os_str() == ":memory:" { return Err(NexoraError::Validation("backup import requires a file database".to_string())); }
+        let archive = std::fs::read(path)?;
+        let bytes = crate::backup::decrypt_backup(password, &archive)?;
+        let dir = self.path.parent().map(|parent| parent.to_path_buf()).unwrap_or_else(|| PathBuf::from("."));
+        let temp = dir.join("nexora-import-check.db");
+        std::fs::write(&temp, &bytes)?;
+        let check = Connection::open(&temp).and_then(|conn| db::integrity_check(&conn).map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(std::io::Error::new(std::io::ErrorKind::InvalidData, err.to_string())))));
+        let _ = std::fs::remove_file(&temp);
+        if check? != "ok" { return Err(NexoraError::Validation("backup database integrity check failed".to_string())); }
+        self.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
+        let stamp = Utc::now().format("%Y%m%d-%H%M%S");
+        let safety = dir.join(format!("nexora-before-import-{stamp}.db"));
+        std::fs::copy(&self.path, &safety)?;
+        std::fs::write(&self.path, &bytes)?;
+        Ok(BackupInfo { path: path.to_string(), bytes: bytes.len() as u64, created_at: now(), restart_required: true, message: format!("Backup diimpor. Database lama disalin ke {}. Tutup dan buka lagi NEXORA agar data baru terbaca.", safety.display()) })
+    }
 }
 
 fn map_vps_server(row: &Row<'_>) -> rusqlite::Result<VpsServer> {
@@ -470,6 +566,10 @@ fn map_earthquake(row: &Row<'_>) -> rusqlite::Result<EarthquakeRecord> {
 
 fn map_event(row: &Row<'_>) -> rusqlite::Result<CalendarEvent> {
     Ok(CalendarEvent { id: row.get(0)?, title: row.get(1)?, description: row.get(2)?, category: row.get(3)?, color: row.get(4)?, starts_at: row.get(5)?, ends_at: row.get(6)?, recurrence: row.get(7)?, reminder_minutes: row.get(8)?, created_at: row.get(9)?, updated_at: row.get(10)? })
+}
+
+fn map_trade_journal(row: &Row<'_>) -> rusqlite::Result<TradeJournalEntry> {
+    Ok(TradeJournalEntry { id: row.get(0)?, symbol: row.get(1)?, mode: row.get(2)?, side: row.get(3)?, margin_usdt: row.get(4)?, entry_price: row.get(5)?, take_profit_price: row.get(6)?, stop_loss_price: row.get(7)?, leverage: row.get(8)?, quantity: row.get(9)?, risk_reward: row.get(10)?, reason: row.get(11)?, outcome: row.get(12)?, pnl_usdt: row.get(13)?, created_at: row.get(14)?, updated_at: row.get(15)? })
 }
 
 fn map_task(row: &Row<'_>) -> rusqlite::Result<TaskItem> {

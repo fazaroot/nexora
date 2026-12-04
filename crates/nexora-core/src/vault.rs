@@ -34,26 +34,33 @@ fn derive_key_bytes(passphrase: &str, salt: &[u8]) -> Result<[u8; 32]> {
     Ok(key)
 }
 
-pub fn encrypt_with_key(key: &[u8; 32], plaintext: &str) -> Result<String> {
+pub fn encrypt_bytes_with_key(key: &[u8; 32], plaintext: &[u8]) -> Result<String> {
     let cipher = Aes256Gcm::new_from_slice(key).map_err(|err| NexoraError::Vault(err.to_string()))?;
     let mut nonce_bytes = [0u8; 12];
     rand::thread_rng().fill_bytes(&mut nonce_bytes);
     let ciphertext = cipher
-        .encrypt(Nonce::from_slice(&nonce_bytes), plaintext.as_bytes())
+        .encrypt(Nonce::from_slice(&nonce_bytes), plaintext)
         .map_err(|err| NexoraError::Vault(err.to_string()))?;
     let blob = EncryptedBlob { nonce: STANDARD.encode(nonce_bytes), ciphertext: STANDARD.encode(ciphertext) };
     Ok(serde_json::to_string(&blob)?)
 }
 
-pub fn decrypt_with_key(key: &[u8; 32], blob_json: &str) -> Result<String> {
+pub fn decrypt_bytes_with_key(key: &[u8; 32], blob_json: &str) -> Result<Vec<u8>> {
     let blob: EncryptedBlob = serde_json::from_str(blob_json)?;
     let nonce = STANDARD.decode(blob.nonce).map_err(|err| NexoraError::Vault(err.to_string()))?;
     let ciphertext = STANDARD.decode(blob.ciphertext).map_err(|err| NexoraError::Vault(err.to_string()))?;
     let cipher = Aes256Gcm::new_from_slice(key).map_err(|err| NexoraError::Vault(err.to_string()))?;
-    let plaintext = cipher
+    cipher
         .decrypt(Nonce::from_slice(&nonce), ciphertext.as_ref())
-        .map_err(|err| NexoraError::Vault(err.to_string()))?;
-    String::from_utf8(plaintext).map_err(|err| NexoraError::Vault(err.to_string()))
+        .map_err(|err| NexoraError::Vault(err.to_string()))
+}
+
+pub fn encrypt_with_key(key: &[u8; 32], plaintext: &str) -> Result<String> {
+    encrypt_bytes_with_key(key, plaintext.as_bytes())
+}
+
+pub fn decrypt_with_key(key: &[u8; 32], blob_json: &str) -> Result<String> {
+    String::from_utf8(decrypt_bytes_with_key(key, blob_json)?).map_err(|err| NexoraError::Vault(err.to_string()))
 }
 
 #[cfg(test)]

@@ -40,3 +40,11 @@ Endpoint used when configured:
 - `https://api.bmkg.go.id/publik/prakiraan-cuaca?adm4=<code>`
 
 The user must provide a valid BMKG `adm4` region code in Settings. Without it, the weather widget stays in setup mode.
+
+## CISA Known Exploited Vulnerabilities
+
+Endpoint used:
+
+- `https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json`
+
+NEXORA fetches the public KEV catalog on demand, filters entries locally by user keywords such as PHP, OpenSSH, Docker, or Linux Kernel, and creates deduped notifications for matching CVE IDs. KEV is a known-exploited catalog, not a complete CVE database.

@@ -1,9 +1,12 @@
+pub mod backup;
 pub mod crypto;
+pub mod cve;
 pub mod db;
 pub mod earthquake;
 pub mod error;
 pub mod local_device;
 pub mod models;
+pub mod netdiag;
 pub mod notifications;
 pub mod ssh;
 pub mod store;

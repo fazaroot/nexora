@@ -1,7 +1,7 @@
 use crate::Result;
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
 
 pub fn migrate(conn: &Connection) -> Result<()> {
     conn.pragma_update(None, "foreign_keys", "ON")?;
@@ -170,7 +170,33 @@ pub fn migrate(conn: &Connection) -> Result<()> {
         CREATE INDEX IF NOT EXISTS idx_earthquake_occurred ON earthquake_records(occurred_at DESC);
         CREATE INDEX IF NOT EXISTS idx_notes_updated ON notes(updated_at DESC);
         CREATE INDEX IF NOT EXISTS idx_tasks_due ON tasks(due_at);
+        CREATE TABLE IF NOT EXISTS ssh_snippets (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            command TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS trade_journal (
+            id TEXT PRIMARY KEY,
+            symbol TEXT NOT NULL,
+            mode TEXT NOT NULL,
+            side TEXT NOT NULL,
+            margin_usdt REAL NOT NULL,
+            entry_price REAL NOT NULL,
+            take_profit_price REAL,
+            stop_loss_price REAL,
+            leverage REAL NOT NULL DEFAULT 1,
+            quantity REAL NOT NULL,
+            risk_reward REAL,
+            reason TEXT NOT NULL DEFAULT '',
+            outcome TEXT NOT NULL DEFAULT 'open',
+            pnl_usdt REAL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
         CREATE INDEX IF NOT EXISTS idx_notifications_created ON notifications(created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_trade_journal_created ON trade_journal(created_at DESC);
         "#,
     )?;
     conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;

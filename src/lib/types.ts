@@ -42,3 +42,14 @@ export interface LocalRoot { label: string; path: string; writable: boolean }
 export interface LocalFileEntry { name: string; path: string; is_dir: boolean; size_bytes: number | null; modified_at: string | null; extension: string | null }
 export interface LocalDirectory { root_path: string; path: string; parent_path: string | null; entries: LocalFileEntry[] }
 export interface LocalCommandOutput { command: string; cwd: string; stdout: string; stderr: string; exit_status: number | null; timed_out: boolean }
+export interface SshSnippet { id: string; name: string; command: string; created_at: string; updated_at: string }
+export interface SshSnippetInput { id?: string | null; name: string; command: string }
+export interface SftpEntry { name: string; path: string; is_dir: boolean; size_bytes: number; modified_at: string | null }
+export interface SftpList { path: string; entries: SftpEntry[]; host_fingerprint: string }
+export interface FileTransferResult { message: string; bytes: number; local_path: string | null; remote_path: string; host_fingerprint: string }
+export interface TradeJournalEntry { id: string; symbol: string; mode: string; side: string; margin_usdt: number; entry_price: number; take_profit_price: number | null; stop_loss_price: number | null; leverage: number; quantity: number; risk_reward: number | null; reason: string; outcome: string; pnl_usdt: number | null; created_at: string; updated_at: string }
+export interface TradeJournalInput { id?: string | null; symbol: string; mode: string; side: string; margin_usdt: number; entry_price: number; take_profit_price: number | null; stop_loss_price: number | null; leverage: number; quantity: number; risk_reward: number | null; reason: string; outcome: string; pnl_usdt: number | null }
+export interface CveMatch { cve_id: string; vendor_project: string; product: string; vulnerability_name: string; date_added: string; due_date: string; short_description: string; required_action: string; known_ransomware_campaign_use: string; matched_keywords: string[] }
+export interface CveRefresh { matches: CveMatch[]; notifications_created: number; catalog_version: string | null; date_released: string | null; source: string; fetched_at: string }
+export interface BackupInfo { path: string; bytes: number; created_at: string; restart_required: boolean; message: string }
+export interface NetworkDiagnosticResult { target: string; dns_addresses: string[]; tcp_open: boolean | null; tcp_latency_ms: number | null; http_status: number | null; https_ok: boolean | null; message: string; checked_at: string }

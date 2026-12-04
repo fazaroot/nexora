@@ -133,7 +133,7 @@ export default function App() {
         </div>
       </header>
 
-      <main className="safe-bottom mx-auto w-full min-w-0 max-w-6xl overflow-x-hidden px-4 py-4 lg:ml-72 lg:pb-8">
+      <main className="safe-bottom mx-auto w-full min-w-0 max-w-6xl overflow-x-hidden px-3 py-4 sm:px-4 lg:ml-72 lg:pb-8">
         <AnimatePresence mode="wait">
           <motion.div key={page} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: .18 }}>
             {page === 'dashboard' && <Dashboard navigate={navigate} settings={settings} />}

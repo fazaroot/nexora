@@ -2,15 +2,15 @@ import type { ReactNode } from 'react';
 import { AlertTriangle, CheckCircle2, Info, Loader2 } from 'lucide-react';
 
 export function Card({ children, className = '' }: { children: ReactNode; className?: string }) {
-  return <section className={`glass p-4 ${className}`}>{children}</section>;
+  return <section className={`glass p-4 sm:p-5 ${className}`}>{children}</section>;
 }
 
 export function SectionTitle({ title, subtitle, action }: { title: string; subtitle?: string; action?: ReactNode }) {
   return (
-    <div className="mb-3 flex items-start justify-between gap-3">
-      <div>
-        <h2 className="text-base font-extrabold tracking-tight">{title}</h2>
-        {subtitle && <p className="muted mt-0.5 text-sm">{subtitle}</p>}
+    <div className="mb-4 flex items-start justify-between gap-3">
+      <div className="min-w-0">
+        <h2 className="text-lg font-extrabold tracking-tight">{title}</h2>
+        {subtitle && <p className="muted mt-1 text-sm leading-6">{subtitle}</p>}
       </div>
       {action}
     </div>
@@ -46,5 +46,5 @@ export function SuccessBox({ message }: { message: string }) {
 }
 
 export function Field({ label, children }: { label: string; children: ReactNode }) {
-  return <label className="block"><span className="muted mb-1.5 block text-xs font-bold uppercase tracking-wide">{label}</span>{children}</label>;
+  return <label className="block"><span className="muted mb-2 block text-xs font-bold uppercase tracking-wide">{label}</span>{children}</label>;
 }

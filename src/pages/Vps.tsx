@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronLeft, Clipboard, File, Folder, FolderPlus, HardDrive, KeyRound, Pencil, Play, Plus, RefreshCw, Save, Server, ShieldCheck, Smartphone, TerminalSquare, Trash2, X } from 'lucide-react';
+import { ChevronLeft, Clipboard, Clock3, Download, File, Folder, FolderPlus, HardDrive, KeyRound, Pencil, Play, Plus, RefreshCw, Save, Server, ShieldCheck, Smartphone, TerminalSquare, Trash2, Upload, X, Zap } from 'lucide-react';
 import { api } from '../lib/api';
-import type { AuthInput, ConnectionHistory, ExecOutput, LocalCommandOutput, LocalDeviceInfo, LocalDirectory, LocalFileEntry, LocalRoot, VaultStatus, VpsMetrics, VpsServer, VpsServerInput } from '../lib/types';
+import type { AuthInput, ConnectionHistory, ExecOutput, FileTransferResult, LocalCommandOutput, LocalDeviceInfo, LocalDirectory, LocalFileEntry, LocalRoot, SftpList, SshSnippet, VaultStatus, VpsMetrics, VpsServer, VpsServerInput } from '../lib/types';
 import { bytesLabel, formatDateTime, formatNumber, uptimeLabel } from '../lib/utils';
 import { Card, EmptyState, ErrorBox, Field, Loading, SectionTitle, StatusPill, SuccessBox } from '../components/ui';
 
@@ -23,6 +23,16 @@ export function VpsPage() {
   const [passphrase, setPassphrase] = useState('');
   const [metrics, setMetrics] = useState<VpsMetrics | null>(null);
   const [toolOutput, setToolOutput] = useState<ExecOutput | null>(null);
+  const [snippets, setSnippets] = useState<SshSnippet[]>([]);
+  const [snippetForm, setSnippetForm] = useState({ name: '', command: '' });
+  const [cronContent, setCronContent] = useState('');
+  const [cronOutput, setCronOutput] = useState<ExecOutput | null>(null);
+  const [sftpPath, setSftpPath] = useState('.');
+  const [sftpList, setSftpList] = useState<SftpList | null>(null);
+  const [localRoots, setLocalRoots] = useState<LocalRoot[]>([]);
+  const [sftpRootPath, setSftpRootPath] = useState('');
+  const [sftpLocalPath, setSftpLocalPath] = useState('');
+  const [transferResult, setTransferResult] = useState<FileTransferResult | null>(null);
   const [history, setHistory] = useState<ConnectionHistory[]>([]);
   const [sessions, setSessions] = useState<{ id: string; serverName: string; output: string }[]>([]);
   const [activeSession, setActiveSession] = useState('');
@@ -39,8 +49,10 @@ export function VpsPage() {
   const selected = servers.find((server) => server.id === selectedId) ?? servers[0];
 
   const load = async () => {
-    const [serverList, vaultStatus] = await Promise.all([api.listVpsServers(), api.vaultStatus()]);
-    setServers(serverList); setVault(vaultStatus);
+    const [serverList, vaultStatus, snippetList, roots] = await Promise.all([api.listVpsServers(), api.vaultStatus(), api.listSshSnippets(), api.localRoots().catch(() => [])]);
+    setServers(serverList); setVault(vaultStatus); setSnippets(snippetList); setLocalRoots(roots);
+    const writableRoot = roots.find((root) => root.writable) ?? roots[0];
+    if (writableRoot) { setSftpRootPath((current) => current || writableRoot.path); setSftpLocalPath((current) => current || `${writableRoot.path}/nexora-sftp-download`); }
     if (!selectedId && serverList[0]) setSelectedId(serverList[0].id);
     if (serverList[0]) setHistory(await api.vpsConnectionHistory(serverList[0].id));
   };
@@ -101,6 +113,41 @@ export function VpsPage() {
 
   const runTool = (tool: string) => selected && run(async () => {
     await withHostKeyRetry(async (authInput) => setToolOutput(await api.vpsTool(selected.id, tool, authInput)));
+  });
+
+  const saveSnippet = () => run(async () => {
+    const saved = await api.saveSshSnippet({ name: snippetForm.name, command: snippetForm.command });
+    setSnippets((current) => [...current.filter((item) => item.id !== saved.id), saved].sort((a, b) => a.name.localeCompare(b.name)));
+    setSnippetForm({ name: '', command: '' }); setSuccess('Snippet tersimpan.');
+  });
+
+  const runSnippet = async (snippet: SshSnippet) => {
+    if (!activeSession) { setTerminalInput(snippet.command); setSuccess('Snippet dimasukkan ke input terminal. Buka terminal dulu untuk menjalankannya.'); return; }
+    await sendTerminalLine(snippet.command);
+  };
+
+  const loadCron = () => selected && run(async () => {
+    await withHostKeyRetry(async (authInput) => { const output = await api.vpsCronGet(selected.id, authInput); setCronContent(output.stdout); setCronOutput(output); });
+  });
+
+  const saveCron = () => selected && run(async () => {
+    if (!window.confirm('Simpan crontab ini ke VPS? NEXORA akan membuat backup crontab lama di home server bila ada.')) return;
+    await withHostKeyRetry(async (authInput) => { const output = await api.vpsCronSet(selected.id, authInput, cronContent); setCronOutput(output); setSuccess(output.stdout || 'Crontab tersimpan.'); });
+  });
+
+  const listSftp = (path = sftpPath) => selected && run(async () => {
+    await withHostKeyRetry(async (authInput) => { const list = await api.sftpList(selected.id, authInput, path); setSftpList(list); setSftpPath(list.path); });
+  });
+
+  const downloadSftp = (remotePath: string) => selected && run(async () => {
+    const filename = remotePath.split('/').filter(Boolean).pop() ?? 'download';
+    const localPath = sftpLocalPath.endsWith(filename) ? sftpLocalPath : `${sftpRootPath}/${filename}`;
+    await withHostKeyRetry(async (authInput) => { const result = await api.sftpDownload(selected.id, authInput, remotePath, sftpRootPath, localPath); setTransferResult(result); setSftpLocalPath(result.local_path ?? localPath); setSuccess(`${result.message}: ${result.local_path}`); });
+  });
+
+  const uploadSftp = () => selected && run(async () => {
+    if (!window.confirm(`Upload file lokal ke ${sftpPath}? File remote dengan nama sama dapat tertimpa.`)) return;
+    await withHostKeyRetry(async (authInput) => { const result = await api.sftpUpload(selected.id, authInput, sftpPath, sftpRootPath, sftpLocalPath); setTransferResult(result); setSuccess(`${result.message}: ${result.remote_path}`); });
   });
 
   const openTerminal = () => selected && run(async () => {
@@ -226,6 +273,28 @@ export function VpsPage() {
         {toolOutput && <div className="mt-4"><p className="muted text-sm">Exit status: {toolOutput.exit_status ?? '—'} • Host key: {toolOutput.host_fingerprint}</p><pre className="terminal mt-2 max-h-80 overflow-auto p-3 text-xs">{toolOutput.stdout}{toolOutput.stderr ? `\n[stderr]\n${toolOutput.stderr}` : ''}</pre></div>}
       </Card>}
 
+      {selected && <Card>
+        <SectionTitle title="SFTP File Transfer" subtitle="Transfer file dua arah lewat SFTP dengan host key yang sama. Batas 25 MB per file; file lokal hanya dari root HP Ini yang diizinkan." />
+        <div className="grid gap-3 md:grid-cols-2">
+          <Field label="Path remote"><input className="input font-mono" value={sftpPath} onChange={(e) => setSftpPath(e.target.value)} placeholder="." /></Field>
+          <Field label="Root lokal"><select className="input" value={sftpRootPath} onChange={(e) => setSftpRootPath(e.target.value)}>{localRoots.map((root) => <option key={root.path} value={root.path}>{root.label} — {root.path}</option>)}</select></Field>
+          <div className="md:col-span-2"><Field label="Path file lokal untuk upload / tujuan download"><input className="input font-mono" value={sftpLocalPath} onChange={(e) => setSftpLocalPath(e.target.value)} /></Field></div>
+        </div>
+        <div className="mt-4 flex flex-wrap gap-2">
+          <button className="btn btn-primary" onClick={() => listSftp()}><Folder size={16} /> Buka folder remote</button>
+          <button className="btn" onClick={uploadSftp}><Upload size={16} /> Upload ke path remote</button>
+        </div>
+        {transferResult && <p className="glass-soft mt-3 p-3 text-sm">{transferResult.message} • {bytesLabel(transferResult.bytes)} • {transferResult.remote_path}</p>}
+        {sftpList && <div className="mt-4 space-y-2">{sftpList.entries.map((entry) => <div key={entry.path} className="glass-soft flex items-center justify-between gap-3 p-3"><button className="min-w-0 text-left" onClick={() => entry.is_dir ? listSftp(entry.path) : setSftpPath(entry.path)}><span className="flex items-center gap-2 font-bold">{entry.is_dir ? <Folder size={16} /> : <File size={16} />}<span className="truncate">{entry.name}</span></span><span className="muted block truncate text-xs">{entry.path} • {entry.is_dir ? 'folder' : bytesLabel(entry.size_bytes)}</span></button>{!entry.is_dir && <button className="btn shrink-0" onClick={() => downloadSftp(entry.path)}><Download size={16} /> Download</button>}</div>)}{!sftpList.entries.length && <p className="muted text-sm">Folder remote kosong.</p>}</div>}
+      </Card>}
+
+      {selected && <Card>
+        <SectionTitle title="Cronjob Manager" subtitle="Baca dan simpan crontab user SSH. Saat simpan, NEXORA membuat backup crontab lama di home server bila ada." action={<button className="btn" onClick={loadCron}><Clock3 size={16} /> Muat crontab</button>} />
+        <Field label="Crontab"><textarea className="input min-h-44 font-mono text-xs" value={cronContent} onChange={(e) => setCronContent(e.target.value)} placeholder="# contoh: */5 * * * * /usr/bin/uptime >> /tmp/uptime.log" /></Field>
+        <div className="mt-3 flex flex-wrap gap-2"><button className="btn btn-primary" onClick={saveCron}><Save size={16} /> Simpan crontab</button></div>
+        {cronOutput && <pre className="terminal mt-3 max-h-56 overflow-auto p-3 text-xs">{cronOutput.stdout}{cronOutput.stderr ? `\n[stderr]\n${cronOutput.stderr}` : ''}</pre>}
+      </Card>}
+
       <Card>
         <SectionTitle title="SSH Terminal" subtitle="Input dikirim apa adanya ke shell server. Perintah destruktif meminta konfirmasi sebelum dikirim." action={<div className="flex items-center gap-2"><button className="btn !px-2" onClick={() => setFontSize(Math.max(10, fontSize - 1))}>A-</button><button className="btn !px-2" onClick={() => setFontSize(Math.min(20, fontSize + 1))}>A+</button></div>} />
         <div className="mb-3 flex flex-wrap gap-2">
@@ -234,6 +303,15 @@ export function VpsPage() {
         </div>
         <pre ref={terminalRef} className="terminal h-80 overflow-auto p-3" style={{ fontSize }}>{sessions.find((session) => session.id === activeSession)?.output ?? 'Buka terminal dari server terpilih untuk mulai.'}</pre>
         {pendingDestructive && <div className="mt-3 rounded-2xl border border-[rgba(255,189,74,.4)] bg-[rgba(255,189,74,.10)] p-3"><p className="font-bold">Perintah destruktif terdeteksi</p><code className="mt-1 block break-all text-sm">{pendingDestructive}</code><div className="mt-3 flex gap-2"><button className="btn btn-danger" onClick={() => sendTerminalLine(pendingDestructive, true)}>Kirim tetap</button><button className="btn" onClick={() => setPendingDestructive(null)}>Batal</button></div></div>}
+        <div className="mt-4 rounded-2xl border border-[var(--border)] p-3">
+          <div className="mb-3 flex items-center gap-2 font-bold"><Zap size={16} /> Snippet perintah cepat</div>
+          <div className="flex flex-wrap gap-2">{snippets.map((snippet) => <span key={snippet.id} className="chip"><button onClick={() => runSnippet(snippet).catch((err) => setError(String(err)))}>{snippet.name}</button><button aria-label="Hapus snippet" onClick={() => run(async () => { await api.deleteSshSnippet(snippet.id); setSnippets((current) => current.filter((item) => item.id !== snippet.id)); })}><X size={14} /></button></span>)}{!snippets.length && <span className="muted text-sm">Belum ada snippet. Contoh: docker compose up -d, systemctl restart nginx.</span>}</div>
+          <div className="mt-3 grid gap-3 md:grid-cols-[1fr_2fr_auto]">
+            <Field label="Nama snippet"><input className="input" value={snippetForm.name} onChange={(e) => setSnippetForm({ ...snippetForm, name: e.target.value })} placeholder="Restart nginx" /></Field>
+            <Field label="Perintah"><input className="input font-mono" value={snippetForm.command} onChange={(e) => setSnippetForm({ ...snippetForm, command: e.target.value })} placeholder="systemctl restart nginx" /></Field>
+            <div className="flex items-end"><button className="btn btn-primary" onClick={saveSnippet}><Save size={16} /> Simpan</button></div>
+          </div>
+        </div>
         <div className="mt-3 flex gap-2">
           <input className="input font-mono" value={terminalInput} disabled={!activeSession} placeholder="Ketik perintah lalu Enter" onChange={(e) => setTerminalInput(e.target.value)} onKeyDown={(e) => {
             if (e.key === 'Enter') sendTerminalLine(terminalInput).catch((err) => setError(String(err)));

@@ -195,6 +195,69 @@ pub struct NotificationItem {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SshSnippet {
+    pub id: String,
+    pub name: String,
+    pub command: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SshSnippetInput {
+    pub id: Option<String>,
+    pub name: String,
+    pub command: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TradeJournalEntry {
+    pub id: String,
+    pub symbol: String,
+    pub mode: String,
+    pub side: String,
+    pub margin_usdt: f64,
+    pub entry_price: f64,
+    pub take_profit_price: Option<f64>,
+    pub stop_loss_price: Option<f64>,
+    pub leverage: f64,
+    pub quantity: f64,
+    pub risk_reward: Option<f64>,
+    pub reason: String,
+    pub outcome: String,
+    pub pnl_usdt: Option<f64>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TradeJournalInput {
+    pub id: Option<String>,
+    pub symbol: String,
+    pub mode: String,
+    pub side: String,
+    pub margin_usdt: f64,
+    pub entry_price: f64,
+    pub take_profit_price: Option<f64>,
+    pub stop_loss_price: Option<f64>,
+    pub leverage: f64,
+    pub quantity: f64,
+    pub risk_reward: Option<f64>,
+    pub reason: String,
+    pub outcome: String,
+    pub pnl_usdt: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BackupInfo {
+    pub path: String,
+    pub bytes: u64,
+    pub created_at: String,
+    pub restart_required: bool,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StorageInfo {
     pub database_path: String,
     pub database_bytes: u64,

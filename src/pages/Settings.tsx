@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Bell, Download, Upload } from 'lucide-react';
 import { api } from '../lib/api';
-import type { AppInfo, StorageInfo } from '../lib/types';
+import type { AppInfo, BackupInfo, StorageInfo } from '../lib/types';
 import { bytesLabel } from '../lib/utils';
 import { Logo } from '../components/Logo';
 import { Card, ErrorBox, Field, SectionTitle, StatusPill, SuccessBox } from '../components/ui';
@@ -11,8 +11,12 @@ export function SettingsPage({ settings, onSettingsChange, onNavigateDashboard }
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const [backupPassword, setBackupPassword] = useState('');
+  const [backups, setBackups] = useState<BackupInfo[]>([]);
+  const [importPath, setImportPath] = useState('');
 
-  useEffect(() => { Promise.all([api.storageInfo(), api.appInfo()]).then(([storageData, infoData]) => { setStorage(storageData); setInfo(infoData); }).catch((err) => setError(String(err))); }, []);
+  const loadBackups = async () => setBackups(await api.listEncryptedBackups());
+  useEffect(() => { Promise.all([api.storageInfo(), api.appInfo(), api.listEncryptedBackups()]).then(([storageData, infoData, backupData]) => { setStorage(storageData); setInfo(infoData); setBackups(backupData); if (backupData[0]) setImportPath(backupData[0].path); }).catch((err) => setError(String(err))); }, []);
 
   const update = async (key: string, value: string) => {
     const next = { ...settings, [key]: value };
@@ -72,6 +76,20 @@ export function SettingsPage({ settings, onSettingsChange, onNavigateDashboard }
           <label className="btn"><Upload size={16} /> Import settings<input className="hidden" type="file" accept="application/json" onChange={(e) => { const file = e.target.files?.[0]; if (file) importSettings(file).catch((err) => setError(String(err))); }} /></label>
         </div>
         <p className="muted mt-3 text-sm">Reminder exact saat aplikasi dibunuh Android/HyperOS harus dibuktikan di POCO M6; pusat notifikasi lokal tetap mencatat reminder yang terdeteksi saat aplikasi berjalan.</p>
+      </Card>
+
+      <Card>
+        <SectionTitle title="Encrypted Full Backup" subtitle="Export database SQLite penuh termasuk catatan, tugas, kalender, riwayat gempa, dan vault terenkripsi ke arsip .nexora berpassword. Import memerlukan restart aplikasi." />
+        <div className="grid gap-3 md:grid-cols-2">
+          <Field label="Password backup"><input className="input" type="password" value={backupPassword} onChange={(e) => setBackupPassword(e.target.value)} placeholder="Minimal 8 karakter" /></Field>
+          <Field label="Path .nexora untuk import"><input className="input font-mono" value={importPath} onChange={(e) => setImportPath(e.target.value)} placeholder="/data/.../backups/nexora-....nexora" /></Field>
+        </div>
+        <div className="mt-4 flex flex-wrap gap-2">
+          <button className="btn btn-primary" onClick={async () => { try { const result = await api.exportEncryptedBackup(backupPassword); setSuccess(`${result.message} Path: ${result.path}`); setImportPath(result.path); await loadBackups(); } catch (err) { setError(String(err)); } }}><Download size={16} /> Export backup</button>
+          <button className="btn" onClick={async () => { try { if (!window.confirm('Import backup ini? Database saat ini akan disalin sebagai pengaman, lalu diganti. Aplikasi harus dibuka ulang setelah import.')) return; const result = await api.importEncryptedBackup(importPath, backupPassword); setSuccess(result.message); } catch (err) { setError(String(err)); } }}><Upload size={16} /> Import backup</button>
+        </div>
+        <div className="mt-4 space-y-2">{backups.map((backup) => <button key={backup.path} className="glass-soft block w-full p-3 text-left" onClick={() => setImportPath(backup.path)}><strong>{backup.path.split('/').pop()}</strong><span className="muted block break-all text-xs">{backup.path} • {bytesLabel(backup.bytes)}</span></button>)}{!backups.length && <p className="muted text-sm">Belum ada backup .nexora di folder backup aplikasi.</p>}</div>
+        <p className="muted mt-3 text-sm">Biometric unlock dan Android Keystore wrapping belum diaktifkan di v0.1.4 karena membutuhkan plugin native Android terpisah; vault tetap memakai passphrase Argon2id + AES-256-GCM dan tidak diklaim sebagai Keystore.</p>
       </Card>
 
       <Card>

@@ -241,6 +241,32 @@ pub fn list_directory(root: &Path, path: &Path) -> Result<LocalDirectory> {
     Ok(LocalDirectory { root_path: root.to_string_lossy().to_string(), path: path.to_string_lossy().to_string(), parent_path, entries })
 }
 
+pub fn write_bytes(root: &Path, path: &Path, bytes: &[u8]) -> Result<LocalFileEntry> {
+    let target = ensure_parent_inside(root, path)?;
+    fs::write(&target, bytes).map_err(|e| NexoraError::Validation(format!("Gagal menulis file lokal: {e}")))?;
+    let metadata = fs::metadata(&target).map_err(|e| NexoraError::Validation(e.to_string()))?;
+    Ok(LocalFileEntry {
+        name: target.file_name().map(|v| v.to_string_lossy().to_string()).unwrap_or_default(),
+        path: target.to_string_lossy().to_string(),
+        is_dir: false,
+        size_bytes: Some(metadata.len()),
+        modified_at: metadata.modified().ok().and_then(modified_label),
+        extension: target.extension().map(|v| v.to_string_lossy().to_string()),
+    })
+}
+
+pub fn read_bytes(root: &Path, path: &Path, max_bytes: u64) -> Result<Vec<u8>> {
+    let source = ensure_inside(root, path)?;
+    let metadata = fs::metadata(&source).map_err(|e| NexoraError::Validation(e.to_string()))?;
+    if !metadata.is_file() {
+        return Err(NexoraError::Validation("Path lokal bukan file".to_string()));
+    }
+    if metadata.len() > max_bytes {
+        return Err(NexoraError::Validation(format!("File lokal melebihi batas {max_bytes} byte")));
+    }
+    fs::read(&source).map_err(|e| NexoraError::Validation(format!("Gagal membaca file lokal: {e}")))
+}
+
 pub fn create_directory(root: &Path, path: &Path, name: &str) -> Result<LocalDirectory> {
     let dir = ensure_inside(root, path)?;
     let name = validate_name(name)?;

@@ -2,7 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import type {
   AppInfo, AuthInput, CalendarEvent, CalendarEventInput, ConnectionHistory, CryptoAlert, CryptoOverview, CryptoWatchlistItem,
   DashboardWidget, EarthquakeRecord, EarthquakeRefresh, ExecOutput, IndicatorSet, Kline, LadderInput, LadderOutput, LocalCommandOutput, LocalDeviceInfo, LocalDirectory, LocalRoot, Note, NoteInput, NotificationItem, PositionSizeInput, PositionSizeOutput, TradePlanInput, TradePlanOutput,
-  SshTestResult, StorageInfo, TaskInput, TaskItem, Ticker24h, VaultStatus, VpsMetrics, VpsServer, VpsServerInput, WeatherSummary, WorldClock,
+  BackupInfo, CveRefresh, FileTransferResult, NetworkDiagnosticResult, SftpList, SshSnippet, SshSnippetInput, SshTestResult, StorageInfo, TaskInput, TaskItem, Ticker24h, TradeJournalEntry, TradeJournalInput, VaultStatus, VpsMetrics, VpsServer, VpsServerInput, WeatherSummary, WorldClock,
 } from './types';
 
 const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -26,6 +26,8 @@ interface FallbackState {
   notes: Note[];
   tasks: TaskItem[];
   notifications: NotificationItem[];
+  snippets?: SshSnippet[];
+  tradeJournal?: TradeJournalEntry[];
 }
 
 const uid = () => crypto.randomUUID();
@@ -42,7 +44,7 @@ function loadFallback(): FallbackState {
     watchlist: ['BTCUSDT', 'ETHUSDT', 'SOLUSDT'].map((symbol, index) => ({ id: uid(), symbol, base_asset: symbol.replace('USDT', ''), quote_asset: 'USDT', group_name: 'Main', pinned: index === 0, position: index })),
     alerts: [], earthquakes: [],
     clocks: [{ id: uid(), label: 'Jakarta', timezone: 'Asia/Jakarta', position: 0 }, { id: uid(), label: 'UTC', timezone: 'UTC', position: 1 }],
-    events: [], notes: [], tasks: [], notifications: [],
+    events: [], notes: [], tasks: [], notifications: [], snippets: [], tradeJournal: [],
   };
   saveFallback(state);
   return state;
@@ -173,6 +175,17 @@ export const api = {
   async vpsTestConnection(serverId: string, auth: AuthInput): Promise<SshTestResult> { if (!isTauri) throw new Error('SSH hanya tersedia di aplikasi Tauri/Android'); return call('vps_test_connection', { serverId, auth }); },
   async vpsMetrics(serverId: string, auth: AuthInput): Promise<VpsMetrics> { if (!isTauri) throw new Error('SSH hanya tersedia di aplikasi Tauri/Android'); return call('vps_metrics', { serverId, auth }); },
   async vpsTool(serverId: string, tool: string, auth: AuthInput): Promise<ExecOutput> { if (!isTauri) throw new Error('SSH hanya tersedia di aplikasi Tauri/Android'); return call('vps_tool', { serverId, tool, auth }); },
+  async listSshSnippets(): Promise<SshSnippet[]> { return isTauri ? call('list_ssh_snippets') : (loadFallback().snippets ?? []); },
+  async saveSshSnippet(input: SshSnippetInput): Promise<SshSnippet> {
+    if (isTauri) return call('save_ssh_snippet', { input });
+    return mutate((s) => { s.snippets = s.snippets ?? []; const existing = input.id ? s.snippets.find((item) => item.id === input.id) : undefined; const snippet: SshSnippet = { id: input.id ?? uid(), name: input.name, command: input.command, created_at: existing?.created_at ?? now(), updated_at: now() }; s.snippets = existing ? s.snippets.map((item) => item.id === snippet.id ? snippet : item) : [...s.snippets, snippet]; return snippet; });
+  },
+  async deleteSshSnippet(snippetId: string) { if (isTauri) return call('delete_ssh_snippet', { snippetId }); mutate((s) => { s.snippets = (s.snippets ?? []).filter((item) => item.id !== snippetId); }); },
+  async vpsCronGet(serverId: string, auth: AuthInput): Promise<ExecOutput> { if (!isTauri) throw new Error('Cron SSH hanya tersedia di aplikasi Tauri/Android'); return call('vps_cron_get', { serverId, auth }); },
+  async vpsCronSet(serverId: string, auth: AuthInput, content: string): Promise<ExecOutput> { if (!isTauri) throw new Error('Cron SSH hanya tersedia di aplikasi Tauri/Android'); return call('vps_cron_set', { serverId, auth, content }); },
+  async sftpList(serverId: string, auth: AuthInput, path: string): Promise<SftpList> { if (!isTauri) throw new Error('SFTP hanya tersedia di aplikasi Tauri/Android'); return call('sftp_list', { serverId, auth, path }); },
+  async sftpDownload(serverId: string, auth: AuthInput, remotePath: string, rootPath: string, localPath: string): Promise<FileTransferResult> { if (!isTauri) throw new Error('SFTP hanya tersedia di aplikasi Tauri/Android'); return call('sftp_download', { serverId, auth, remotePath, rootPath, localPath }); },
+  async sftpUpload(serverId: string, auth: AuthInput, remotePath: string, rootPath: string, localPath: string): Promise<FileTransferResult> { if (!isTauri) throw new Error('SFTP hanya tersedia di aplikasi Tauri/Android'); return call('sftp_upload', { serverId, auth, remotePath, rootPath, localPath }); },
   async sshOpenSession(serverId: string, auth: AuthInput): Promise<{ session_id: string; host_fingerprint: string }> { if (!isTauri) throw new Error('SSH hanya tersedia di aplikasi Tauri/Android'); return call('ssh_open_session', { serverId, auth }); },
   async sshSendInput(sessionId: string, input: string, confirmedDestructive: boolean) { if (!isTauri) throw new Error('SSH hanya tersedia di aplikasi Tauri/Android'); return call('ssh_send_input', { sessionId, input, confirmedDestructive }); },
   async sshPollOutput(sessionId: string): Promise<string> { if (!isTauri) return ''; return call('ssh_poll_output', { sessionId }); },
@@ -234,6 +247,25 @@ export const api = {
   async cryptoTradePlan(input: TradePlanInput): Promise<TradePlanOutput> { return isTauri ? call('crypto_trade_plan', { input }) : calculateTradePlan(input); },
   async cryptoPositionSize(input: PositionSizeInput): Promise<PositionSizeOutput> { return isTauri ? call('crypto_position_size', { input }) : calculatePositionSize(input); },
   async cryptoLadder(input: LadderInput): Promise<LadderOutput> { return isTauri ? call('crypto_ladder', { input }) : calculateLadder(input); },
+  async listTradeJournal(): Promise<TradeJournalEntry[]> { return isTauri ? call('list_trade_journal') : (loadFallback().tradeJournal ?? []); },
+  async saveTradeJournal(input: TradeJournalInput): Promise<TradeJournalEntry> {
+    if (isTauri) return call('save_trade_journal', { input });
+    return mutate((s) => { s.tradeJournal = s.tradeJournal ?? []; const existing = input.id ? s.tradeJournal.find((item) => item.id === input.id) : undefined; const entry: TradeJournalEntry = { ...input, id: input.id ?? uid(), symbol: normalizeSymbol(input.symbol), created_at: existing?.created_at ?? now(), updated_at: now() }; s.tradeJournal = existing ? s.tradeJournal.map((item) => item.id === entry.id ? entry : item) : [entry, ...s.tradeJournal]; return entry; });
+  },
+  async deleteTradeJournal(entryId: string) { if (isTauri) return call('delete_trade_journal', { entryId }); mutate((s) => { s.tradeJournal = (s.tradeJournal ?? []).filter((item) => item.id !== entryId); }); },
+  async cveRefresh(keywords: string[]): Promise<CveRefresh> {
+    if (isTauri) return call('cve_refresh', { keywords });
+    const raw = await fetchJson('https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json');
+    const normalized = keywords.map((k) => k.trim().toLowerCase()).filter(Boolean);
+    const matches = (raw.vulnerabilities ?? []).filter((row: any) => normalized.some((k) => `${row.cveID} ${row.vendorProject} ${row.product} ${row.vulnerabilityName} ${row.shortDescription}`.toLowerCase().includes(k))).slice(0, 50).map((row: any) => ({ cve_id: row.cveID, vendor_project: row.vendorProject, product: row.product, vulnerability_name: row.vulnerabilityName, date_added: row.dateAdded, due_date: row.dueDate, short_description: row.shortDescription, required_action: row.requiredAction, known_ransomware_campaign_use: row.knownRansomwareCampaignUse, matched_keywords: normalized.filter((k) => `${row.cveID} ${row.vendorProject} ${row.product} ${row.vulnerabilityName} ${row.shortDescription}`.toLowerCase().includes(k)) }));
+    let notifications_created = 0;
+    mutate((s) => { for (const item of matches) { if (!s.notifications.some((n) => n.category === 'cve' && n.external_id === item.cve_id)) { s.notifications.unshift({ id: uid(), category: 'cve', title: `CVE KEV: ${item.cve_id} ${item.product}`, body: `${item.vendor_project} • ${item.vulnerability_name} • Due ${item.due_date}`, source: 'CISA KEV', external_id: item.cve_id, read: false, created_at: now() }); notifications_created += 1; } } });
+    return { matches, notifications_created, catalog_version: raw.catalogVersion ?? null, date_released: raw.dateReleased ?? null, source: 'CISA Known Exploited Vulnerabilities', fetched_at: now() };
+  },
+  async exportEncryptedBackup(password: string): Promise<BackupInfo> { if (!isTauri) throw new Error('Backup database hanya tersedia di aplikasi Tauri/Android'); return call('export_encrypted_backup', { password }); },
+  async listEncryptedBackups(): Promise<BackupInfo[]> { return isTauri ? call('list_encrypted_backups') : []; },
+  async importEncryptedBackup(path: string, password: string): Promise<BackupInfo> { if (!isTauri) throw new Error('Backup database hanya tersedia di aplikasi Tauri/Android'); return call('import_encrypted_backup', { path, password }); },
+  async networkDiagnose(host: string, port: number): Promise<NetworkDiagnosticResult> { if (!isTauri) throw new Error('Diagnostik TCP/DNS hanya tersedia di aplikasi Tauri/Android'); return call('network_diagnose', { host, port }); },
 
   async earthquakeRefresh(): Promise<EarthquakeRefresh> {
     if (isTauri) return call('earthquake_refresh');

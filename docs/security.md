@@ -8,6 +8,8 @@
 - A changed fingerprint is blocked and recorded in connection history.
 - Monitoring commands are fixed read-only commands chosen by NEXORA, not arbitrary frontend-supplied shell strings.
 - Interactive terminal input is user-driven. Lines matching destructive patterns require confirmation before they are sent.
+- SFTP list/download/upload uses the same verified SSH connection. Downloads and uploads are limited to 25 MB and local files must stay inside allowed HP Ini roots.
+- Cron saving sends the new crontab through base64 to avoid shell quoting issues and first copies any existing crontab to a timestamped backup in the server home directory.
 
 ## Secrets
 
@@ -24,7 +26,8 @@
 
 ## Known hardening gaps
 
-- Android Keystore wrapping for the vault key requires a native Android plugin and POCO M6 verification.
+- Android Keystore wrapping and biometric vault unlock require a native Android plugin and POCO M6 verification; v0.1.4 does not claim them.
+- Full `.nexora` backups are encrypted with a user backup password, but the archive still contains the encrypted vault blobs from SQLite; protect the backup password and file.
 
 ## Local phone mode
 

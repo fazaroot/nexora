@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BellPlus, Pin, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { api } from '../lib/api';
-import type { CryptoAlert, CryptoOverview, CryptoWatchlistItem, IndicatorSet, Kline, LadderOutput, PositionSizeOutput, Ticker24h, TradePlanOutput } from '../lib/types';
+import type { CryptoAlert, CryptoOverview, CryptoWatchlistItem, IndicatorSet, Kline, LadderOutput, PositionSizeOutput, Ticker24h, TradeJournalEntry, TradePlanOutput } from '../lib/types';
 import { formatCompactUsd, formatNumber, formatUsd, isStale, timeAgo } from '../lib/utils';
 import { CandleChart, LineChart, Sparkline } from '../components/Charts';
 import { Card, EmptyState, ErrorBox, Field, Loading, SectionTitle, StatusPill, SuccessBox } from '../components/ui';
@@ -37,6 +37,8 @@ export function CryptoPage() {
   const [tradePlan, setTradePlan] = useState<TradePlanOutput | null>(null);
   const [positionSize, setPositionSize] = useState<PositionSizeOutput | null>(null);
   const [ladder, setLadder] = useState<LadderOutput | null>(null);
+  const [journal, setJournal] = useState<TradeJournalEntry[]>([]);
+  const [journalReason, setJournalReason] = useState('');
   const [compare, setCompare] = useState(false);
   const [newSymbol, setNewSymbol] = useState('');
   const [groupName, setGroupName] = useState('Main');
@@ -67,8 +69,8 @@ export function CryptoPage() {
   const load = async () => {
     setLoading(true); setError('');
     try {
-      const [overviewData, watchlistData, alertData] = await Promise.all([api.cryptoOverview(), api.listWatchlist(), api.listAlerts()]);
-      setOverview(overviewData); setWatchlist(watchlistData); setAlerts(alertData);
+      const [overviewData, watchlistData, alertData, journalData] = await Promise.all([api.cryptoOverview(), api.listWatchlist(), api.listAlerts(), api.listTradeJournal()]);
+      setOverview(overviewData); setWatchlist(watchlistData); setAlerts(alertData); setJournal(journalData);
       if (!overviewData.tickers.some((ticker) => ticker.symbol === selectedSymbol) && overviewData.tickers[0]) setSelectedSymbol(overviewData.tickers[0].symbol);
     } catch (err) { setError(String(err)); } finally { setLoading(false); }
   };
@@ -259,7 +261,13 @@ export function CryptoPage() {
             if (Number(slPrice) > 0) await api.saveAlert(selectedSymbol, tradeSide === 'short' ? 'above' : 'below', Number(slPrice));
             setSuccess('Alert TP/SL lokal dibuat. Ini alert harga, bukan order exchange.'); await load();
           })}>Buat alert TP/SL</button>
+          <button className="btn" onClick={() => run(async () => {
+            if (!tradePlan) throw new Error('Hitung rencana trading dulu sebelum menyimpan jurnal.');
+            const saved = await api.saveTradeJournal({ symbol: selectedSymbol, mode: tradeMode, side: tradeMode === 'spot' ? 'long' : tradeSide, margin_usdt: Number(margin), entry_price: Number(entryPrice) || currentPrice, take_profit_price: Number(tpPrice) || null, stop_loss_price: Number(slPrice) || null, leverage: tradeMode === 'spot' ? 1 : Number(leverage), quantity: tradePlan.quantity, risk_reward: tradePlan.risk_reward, reason: journalReason, outcome: 'open', pnl_usdt: null });
+            setJournal((current) => [saved, ...current]); setJournalReason(''); setSuccess('Setup simulasi disimpan ke jurnal trading.');
+          })}>Simpan ke Jurnal</button>
         </div>
+        <div className="mt-3"><Field label="Alasan entry untuk jurnal"><input className="input" value={journalReason} onChange={(e) => setJournalReason(e.target.value)} placeholder="Contoh: breakout + RSI naik, risk 1%" /></Field></div>
         {tradePlan && <div className="mt-4 grid gap-3 md:grid-cols-4">
           <Metric label="Quantity" value={`${formatNumber(tradePlan.quantity, 6)} ${selectedSymbol.replace('USDT', '')}`} />
           <Metric label="Notional" value={formatUsd(tradePlan.notional_usdt)} />
@@ -278,6 +286,17 @@ export function CryptoPage() {
           <SectionTitle title="Ladder Mancing / DCA" subtitle="Simulasi entry bertahap dengan margin dibagi rata. Long menurun, short menaik sesuai spacing." />
           <div className="grid gap-2 md:grid-cols-3">{ladder.entries.map((entry, index) => <div key={index} className="glass-soft p-3 text-sm"><strong>Entry {index + 1}</strong><span className="muted block">{formatUsd(entry.price)} • margin {formatUsd(entry.margin_usdt)} • qty {formatNumber(entry.quantity, 6)}</span></div>)}</div>
         </div>}
+      </Card>
+
+      <Card>
+        <SectionTitle title="Trading Journal" subtitle="Catatan setup simulasi untuk evaluasi pribadi. Win-rate dihitung dari entri yang sudah ditandai win/loss." />
+        <div className="grid gap-3 md:grid-cols-4">
+          <Metric label="Total setup" value={String(journal.length)} />
+          <Metric label="Open" value={String(journal.filter((item) => item.outcome === 'open').length)} />
+          <Metric label="Win-rate" value={journal.some((item) => item.outcome === 'win' || item.outcome === 'loss') ? `${formatNumber((journal.filter((item) => item.outcome === 'win').length / journal.filter((item) => item.outcome === 'win' || item.outcome === 'loss').length) * 100)}%` : '—'} />
+          <Metric label="PnL tercatat" value={formatUsd(journal.reduce((sum, item) => sum + (item.pnl_usdt ?? 0), 0))} />
+        </div>
+        <div className="mt-4 space-y-2">{journal.map((item) => <div key={item.id} className="glass-soft p-3"><div className="flex flex-wrap items-start justify-between gap-2"><span><strong>{item.symbol} • {item.mode} {item.side}</strong><span className="muted block text-sm">Entry {formatUsd(item.entry_price)} • TP {item.take_profit_price ? formatUsd(item.take_profit_price) : '—'} • SL {item.stop_loss_price ? formatUsd(item.stop_loss_price) : '—'} • R:R {item.risk_reward ? `1:${formatNumber(item.risk_reward, 2)}` : '—'}</span><span className="faint block text-xs">{item.reason || 'Tanpa alasan'} • {new Date(item.created_at).toLocaleString('id-ID')}</span></span><span className="flex gap-2">{(['win', 'loss', 'breakeven'] as const).map((outcome) => <button key={outcome} className={`btn !px-2 ${item.outcome === outcome ? 'btn-primary' : ''}`} onClick={() => run(async () => { const pnl = outcome === 'win' ? tradePlan?.pnl_tp_usdt ?? item.pnl_usdt : outcome === 'loss' ? tradePlan?.pnl_sl_usdt ?? item.pnl_usdt : 0; const saved = await api.saveTradeJournal({ ...item, outcome, pnl_usdt: pnl }); setJournal((current) => current.map((entry) => entry.id === saved.id ? saved : entry)); })}>{outcome}</button>)}<button className="btn !px-2" onClick={() => run(async () => { await api.deleteTradeJournal(item.id); setJournal((current) => current.filter((entry) => entry.id !== item.id)); })}><Trash2 size={15} /></button></span></div></div>)}{!journal.length && <p className="muted text-sm">Belum ada jurnal. Buat setup di kalkulator lalu tekan Simpan ke Jurnal.</p>}</div>
       </Card>
 
       <Card>

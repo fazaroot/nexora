@@ -1,7 +1,9 @@
 use nexora_core::crypto::{self, IndicatorSet, Kline, MarketCapAsset, Ticker24h};
+use nexora_core::cve;
 use nexora_core::earthquake;
 use nexora_core::local_device::{self, LocalCommandOutput, LocalDeviceInfo, LocalDirectory, LocalRoot};
 use nexora_core::models::*;
+use nexora_core::netdiag;
 use nexora_core::ssh::{self, SshAuth, SshSession};
 use nexora_core::vps;
 use nexora_core::{NexoraError, Store};
@@ -247,6 +249,75 @@ async fn vps_tool(state: State<'_, AppState>, server_id: String, tool: String, a
     ssh::exec(&server, &resolved_auth, expected, &command).await.map_err(|e| e.to_string())
 }
 
+#[derive(Debug, Serialize)]
+struct FileTransferResult {
+    message: String,
+    bytes: u64,
+    local_path: Option<String>,
+    remote_path: String,
+    host_fingerprint: String,
+}
+
+fn resolve_ssh_target(state: &State<'_, AppState>, server_id: &str, auth: AuthInput) -> CmdResult<(VpsServer, SshAuth, Option<String>)> {
+    let mut store = state.store.lock().map_err(|e| e.to_string())?;
+    let server = store.get_vps_server(server_id).map_err(|e| e.to_string())?;
+    let expected = expected_fingerprint(&mut store, server_id, auth.trust_host_key.clone())?;
+    let resolved_auth = resolve_auth(&store, &server, auth)?;
+    Ok((server, resolved_auth, expected))
+}
+
+#[tauri::command]
+fn list_ssh_snippets(state: State<AppState>) -> CmdResult<Vec<SshSnippet>> {
+    state.store.lock().map_err(|e| e.to_string())?.list_ssh_snippets().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_ssh_snippet(state: State<AppState>, input: SshSnippetInput) -> CmdResult<SshSnippet> {
+    state.store.lock().map_err(|e| e.to_string())?.save_ssh_snippet(input).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_ssh_snippet(state: State<AppState>, snippet_id: String) -> CmdResult<()> {
+    state.store.lock().map_err(|e| e.to_string())?.delete_ssh_snippet(&snippet_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn vps_cron_get(state: State<'_, AppState>, server_id: String, auth: AuthInput) -> CmdResult<ssh::ExecOutput> {
+    let (server, resolved_auth, expected) = resolve_ssh_target(&state, &server_id, auth)?;
+    ssh::cron_get(&server, &resolved_auth, expected).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn vps_cron_set(state: State<'_, AppState>, server_id: String, auth: AuthInput, content: String) -> CmdResult<ssh::ExecOutput> {
+    let (server, resolved_auth, expected) = resolve_ssh_target(&state, &server_id, auth)?;
+    ssh::cron_set(&server, &resolved_auth, expected, &content).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn sftp_list(state: State<'_, AppState>, server_id: String, auth: AuthInput, path: String) -> CmdResult<ssh::SftpList> {
+    let (server, resolved_auth, expected) = resolve_ssh_target(&state, &server_id, auth)?;
+    ssh::sftp_list(&server, &resolved_auth, expected, &path).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn sftp_download(state: State<'_, AppState>, app: AppHandle, server_id: String, auth: AuthInput, remote_path: String, root_path: String, local_path: String) -> CmdResult<FileTransferResult> {
+    let (root, writable) = find_local_root(&app, &root_path)?;
+    if !writable { return Err("Root lokal tujuan read-only".to_string()); }
+    let (server, resolved_auth, expected) = resolve_ssh_target(&state, &server_id, auth)?;
+    let (bytes, host_fingerprint) = ssh::sftp_download(&server, &resolved_auth, expected, &remote_path).await.map_err(|e| e.to_string())?;
+    let entry = local_device::write_bytes(&root, &PathBuf::from(&local_path), &bytes).map_err(|e| e.to_string())?;
+    Ok(FileTransferResult { message: "Download SFTP selesai".to_string(), bytes: bytes.len() as u64, local_path: Some(entry.path), remote_path, host_fingerprint })
+}
+
+#[tauri::command]
+async fn sftp_upload(state: State<'_, AppState>, app: AppHandle, server_id: String, auth: AuthInput, remote_path: String, root_path: String, local_path: String) -> CmdResult<FileTransferResult> {
+    let (root, _) = find_local_root(&app, &root_path)?;
+    let bytes = local_device::read_bytes(&root, &PathBuf::from(&local_path), 25 * 1024 * 1024).map_err(|e| e.to_string())?;
+    let (server, resolved_auth, expected) = resolve_ssh_target(&state, &server_id, auth)?;
+    let host_fingerprint = ssh::sftp_upload(&server, &resolved_auth, expected, &remote_path, &bytes).await.map_err(|e| e.to_string())?;
+    Ok(FileTransferResult { message: "Upload SFTP selesai".to_string(), bytes: bytes.len() as u64, local_path: Some(local_path), remote_path, host_fingerprint })
+}
+
 #[tauri::command]
 async fn ssh_open_session(state: State<'_, AppState>, server_id: String, auth: AuthInput) -> CmdResult<SshOpenResult> {
     let (server, resolved_auth, expected) = {
@@ -483,6 +554,58 @@ fn crypto_ladder(input: crypto::LadderInput) -> CmdResult<crypto::LadderOutput> 
 }
 
 #[tauri::command]
+fn list_trade_journal(state: State<AppState>) -> CmdResult<Vec<TradeJournalEntry>> {
+    state.store.lock().map_err(|e| e.to_string())?.list_trade_journal().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_trade_journal(state: State<AppState>, input: TradeJournalInput) -> CmdResult<TradeJournalEntry> {
+    state.store.lock().map_err(|e| e.to_string())?.save_trade_journal(input).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_trade_journal(state: State<AppState>, entry_id: String) -> CmdResult<()> {
+    state.store.lock().map_err(|e| e.to_string())?.delete_trade_journal(&entry_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn cve_refresh(state: State<'_, AppState>, keywords: Vec<String>) -> CmdResult<cve::CveRefresh> {
+    let (matches, catalog_version, date_released, fetched_at) = cve::fetch_cisa_kev(&keywords).await.map_err(|e| e.to_string())?;
+    let mut notifications_created = 0usize;
+    {
+        let mut store = state.store.lock().map_err(|e| e.to_string())?;
+        for item in &matches {
+            let title = format!("CVE KEV: {} {}", item.cve_id, item.product);
+            let body = format!("{} • {} • Due {} • {}", item.vendor_project, item.vulnerability_name, item.due_date, item.required_action);
+            if store.create_notification("cve", &title, &body, "CISA KEV", Some(&item.cve_id)).map_err(|e| e.to_string())?.is_some() {
+                notifications_created += 1;
+            }
+        }
+    }
+    Ok(cve::CveRefresh { matches, notifications_created, catalog_version, date_released, source: "CISA Known Exploited Vulnerabilities".to_string(), fetched_at })
+}
+
+#[tauri::command]
+fn export_encrypted_backup(state: State<AppState>, password: String) -> CmdResult<BackupInfo> {
+    state.store.lock().map_err(|e| e.to_string())?.export_encrypted_backup(&password).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_encrypted_backups(state: State<AppState>) -> CmdResult<Vec<BackupInfo>> {
+    state.store.lock().map_err(|e| e.to_string())?.list_encrypted_backups().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn import_encrypted_backup(state: State<AppState>, path: String, password: String) -> CmdResult<BackupInfo> {
+    state.store.lock().map_err(|e| e.to_string())?.import_encrypted_backup(&path, &password).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn network_diagnose(host: String, port: u16) -> CmdResult<netdiag::NetworkDiagnosticResult> {
+    netdiag::diagnose(&host, port).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn earthquake_refresh(state: State<'_, AppState>) -> CmdResult<EarthquakeRefresh> {
     let (records, raw, errors) = earthquake::fetch_all_bmkg().await.map_err(|e| e.to_string())?;
     let (inserted, notifications_created, stored) = {
@@ -614,9 +737,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             app_info, storage_info, list_settings, set_setting, dashboard_layout, save_dashboard_layout,
             list_vps_servers, save_vps_server, delete_vps_server, vps_connection_history, vault_status, vault_setup, vault_unlock, vault_lock, save_vps_secret, delete_vps_secret,
-            vps_test_connection, vps_metrics, vps_tool, ssh_open_session, ssh_send_input, ssh_poll_output, ssh_close_session, classify_command,
+            vps_test_connection, vps_metrics, vps_tool, list_ssh_snippets, save_ssh_snippet, delete_ssh_snippet, vps_cron_get, vps_cron_set, sftp_list, sftp_download, sftp_upload, ssh_open_session, ssh_send_input, ssh_poll_output, ssh_close_session, classify_command,
             local_device_info, local_roots_command, local_list_directory, local_create_directory, local_rename_entry, local_delete_entry, local_read_text, local_run_command,
-            list_watchlist, add_watchlist, update_watchlist, delete_watchlist, list_alerts, save_alert, delete_alert, crypto_overview, crypto_ticker, crypto_klines, crypto_indicators, crypto_trade_plan, crypto_position_size, crypto_ladder,
+            list_watchlist, add_watchlist, update_watchlist, delete_watchlist, list_alerts, save_alert, delete_alert, crypto_overview, crypto_ticker, crypto_klines, crypto_indicators, crypto_trade_plan, crypto_position_size, crypto_ladder, list_trade_journal, save_trade_journal, delete_trade_journal, cve_refresh, export_encrypted_backup, list_encrypted_backups, import_encrypted_backup, network_diagnose,
             earthquake_refresh, list_earthquakes, earthquake_distance, weather_fetch,
             list_world_clocks, save_world_clock, delete_world_clock, convert_time,
             list_events, save_event, delete_event, list_notes, save_note, delete_note, list_tasks, save_task, delete_task,
