@@ -2,14 +2,14 @@ import { useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import jsQR from 'jsqr';
 import { api } from '../lib/api';
-import type { LocationIntegrityResult, NetworkDiagnosticResult, PortScanResult } from '../lib/types';
+import type { DocumentExtractResult, LocationIntegrityResult, NetworkDiagnosticResult, PortScanResult } from '../lib/types';
 import { Card, ErrorBox, Field, SectionTitle, StatusPill, SuccessBox } from '../components/ui';
 import { bytesLabel } from '../lib/utils';
 
-type ToolId = 'converter' | 'calculator' | 'password' | 'json' | 'base64' | 'timestamp' | 'text' | 'network' | 'netdiag' | 'portscan' | 'fakegps' | 'qr' | 'file';
+type ToolId = 'converter' | 'calculator' | 'password' | 'json' | 'base64' | 'timestamp' | 'text' | 'network' | 'netdiag' | 'portscan' | 'fakegps' | 'qr' | 'ocr' | 'file';
 
 const tools: { id: ToolId; label: string }[] = [
-  { id: 'converter', label: 'Unit Converter' }, { id: 'calculator', label: 'Calculator' }, { id: 'password', label: 'Password Generator' }, { id: 'json', label: 'JSON Formatter' }, { id: 'base64', label: 'Base64' }, { id: 'timestamp', label: 'Timestamp' }, { id: 'text', label: 'Text Tools' }, { id: 'network', label: 'Network Info' }, { id: 'netdiag', label: 'Network Diagnostic' }, { id: 'portscan', label: 'Port Scan' }, { id: 'fakegps', label: 'Anti Fake GPS' }, { id: 'qr', label: 'QR Tools' }, { id: 'file', label: 'File Info' },
+  { id: 'converter', label: 'Unit Converter' }, { id: 'calculator', label: 'Calculator' }, { id: 'password', label: 'Password Generator' }, { id: 'json', label: 'JSON Formatter' }, { id: 'base64', label: 'Base64' }, { id: 'timestamp', label: 'Timestamp' }, { id: 'text', label: 'Text Tools' }, { id: 'network', label: 'Network Info' }, { id: 'netdiag', label: 'Network Diagnostic' }, { id: 'portscan', label: 'Port Scan' }, { id: 'fakegps', label: 'Anti Fake GPS' }, { id: 'qr', label: 'QR Tools' }, { id: 'ocr', label: 'OCR & Dokumen' }, { id: 'file', label: 'File Info' },
 ];
 
 export function UtilitiesPage() {
@@ -32,6 +32,7 @@ export function UtilitiesPage() {
       {tool === 'portscan' && <PortScan />}
       {tool === 'fakegps' && <AntiFakeGps />}
       {tool === 'qr' && <QrTools />}
+      {tool === 'ocr' && <OcrDocuments />}
       {tool === 'file' && <FileInfo />}
     </div>
   );
@@ -178,6 +179,42 @@ function QrTools() {
     setDecoded(result?.data ?? 'QR tidak ditemukan pada gambar.');
   };
   return <Card><SectionTitle title="QR Generator & Reader" subtitle="Reader memakai gambar yang dipilih pengguna; kamera langsung bergantung izin WebView." />{error && <ErrorBox message={error} />}<div className="grid gap-4 lg:grid-cols-2"><div><Field label="Isi QR"><textarea className="input min-h-28" value={text} onChange={(e) => setText(e.target.value)} /></Field><button className="btn btn-primary mt-3" onClick={generate}>Generate QR</button>{dataUrl && <img className="mt-4 h-56 w-56 rounded-2xl bg-white p-2" src={dataUrl} alt="QR code" />}</div><div><Field label="Baca QR dari gambar"><input ref={fileRef} className="input" type="file" accept="image/*" onChange={(e) => { const file = e.target.files?.[0]; if (file) decodeFile(file).catch((err) => setError(String(err))); }} /></Field>{decoded && <p className="glass-soft mt-4 break-all p-4">{decoded}</p>}</div></div></Card>;
+}
+
+function OcrDocuments() {
+  const [mode, setMode] = useState<'auto' | 'text' | 'ocr'>('auto');
+  const [fileName, setFileName] = useState('');
+  const [result, setResult] = useState<DocumentExtractResult | null>(null);
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const [loading, setLoading] = useState(false);
+  const extract = async (file: File) => {
+    setLoading(true); setError(''); setMessage(''); setResult(null); setFileName(file.name);
+    try {
+      if (file.size > 25 * 1024 * 1024) throw new Error('File maksimal 25 MB untuk ekstraksi lokal.');
+      const buffer = new Uint8Array(await file.arrayBuffer());
+      let binary = '';
+      for (let index = 0; index < buffer.length; index += 8192) binary += String.fromCharCode(...buffer.subarray(index, index + 8192));
+      const extracted = await api.extractDocumentText(file.name, btoa(binary), mode);
+      setResult(extracted);
+      setMessage('Ekstraksi selesai.');
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setLoading(false);
+    }
+  };
+  const saveNote = async () => {
+    if (!result) return;
+    try {
+      await api.saveNote({ id: null, title: `OCR ${result.file_name}`, body: result.text, folder: 'OCR', tags: ['ocr', result.format.toLowerCase()], pinned: false, archived: false });
+      setMessage('Hasil disimpan ke Catatan folder OCR.');
+      setError('');
+    } catch (err) {
+      setError(String(err));
+    }
+  };
+  return <Card><SectionTitle title="OCR & Ekstraksi Dokumen" subtitle="Proses lokal di perangkat. PDF memakai text layer dulu lalu OCR scan bila kosong; gambar memakai OCR ML Kit Latin/Indonesia. DOCX/PPTX/XLSX/ODF/EPUB diekstrak dari struktur dokumen, gambar tertanam bisa di-OCR pada mode OCR. Format lama .doc/.ppt/.xls biner perlu disimpan ulang sebagai format modern atau PDF." />{error && <ErrorBox message={error} />}{message && <SuccessBox message={message} />}<div className="grid gap-3 md:grid-cols-[1fr_220px]"><Field label="Pilih file (maks 25 MB)"><input className="input" type="file" accept="image/*,.pdf,.docx,.pptx,.xlsx,.odt,.ods,.odp,.epub,.txt,.md,.csv,.tsv,.json,.xml,.html,.htm,.rtf,.zip,.log,.yaml,.yml,.toml,.ini" onChange={(e) => { const file = e.target.files?.[0]; if (file) extract(file); }} /></Field><Field label="Mode"><select className="input" value={mode} onChange={(e) => setMode(e.target.value as typeof mode)}><option value="auto">Otomatis</option><option value="text">Teks saja</option><option value="ocr">OCR paksa</option></select></Field></div><p className="muted mt-3 text-sm">Didukung: JPG/PNG/WebP/GIF/BMP, PDF, DOCX, PPTX, XLSX, ODT, ODS, ODP, EPUB, TXT, MD, CSV, JSON, XML, HTML, RTF, dan ZIP berisi dokumen. OCR PDF dibatasi 20 halaman pertama agar proses tetap ringan.</p>{loading && <p className="glass-soft mt-4 p-4">Memproses {fileName}…</p>}{result && <div className="mt-4 space-y-3"><div className="grid gap-3 md:grid-cols-4"><Metric label="Format" value={result.format} /><Metric label="Metode" value={result.method} /><Metric label="Kata" value={String(result.word_count)} /><Metric label="Bagian" value={String(result.sections)} /></div>{result.warnings.map((warning) => <p key={warning} className="glass-soft p-3 text-sm text-[var(--warning)]">{warning}</p>)}<Field label="Hasil teks"><textarea className="input min-h-72" value={result.text} readOnly /></Field><div className="flex flex-wrap gap-2"><button className="btn" disabled={!result.text} onClick={() => navigator.clipboard?.writeText(result.text).then(() => setMessage('Hasil disalin.')).catch((err) => setError(String(err)))}>Copy hasil</button><button className="btn btn-primary" disabled={!result.text} onClick={saveNote}>Simpan ke Catatan</button></div></div>}</Card>;
 }
 
 function FileInfo() {

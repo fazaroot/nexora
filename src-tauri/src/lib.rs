@@ -1,5 +1,6 @@
 use nexora_core::crypto::{self, IndicatorSet, Kline, MarketCapAsset, Ticker24h};
 use nexora_core::cve;
+use nexora_core::documents;
 use nexora_core::earthquake;
 use nexora_core::local_device::{self, LocalCommandOutput, LocalDeviceInfo, LocalDirectory, LocalRoot};
 use nexora_core::models::*;
@@ -17,6 +18,7 @@ use tokio::sync::Mutex as AsyncMutex;
 
 mod android_biometric;
 mod android_location;
+mod android_ocr;
 
 struct AppState {
     store: Mutex<Store>,
@@ -1005,6 +1007,108 @@ fn clear_android_exit_log(app: tauri::AppHandle) -> CmdResult<()> {
     clear_android_log(&app, "last_android_exit.log")
 }
 
+#[derive(Debug, Deserialize)]
+struct OcrBridgeResult {
+    ok: bool,
+    text: Option<String>,
+    error: Option<String>,
+    pages_total: Option<usize>,
+    pages_processed: Option<usize>,
+}
+
+fn parse_ocr_bridge(raw: String) -> CmdResult<OcrBridgeResult> {
+    serde_json::from_str(&raw).map_err(|err| format!("respons OCR tidak valid: {err}"))
+}
+
+fn extract_document_text_blocking(name: String, data_base64: String, mode: String) -> CmdResult<documents::DocumentExtractResult> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let bytes = STANDARD.decode(&data_base64).map_err(|err| err.to_string())?;
+    if bytes.is_empty() || bytes.len() > 25 * 1024 * 1024 {
+        return Err("ukuran file harus 1 byte sampai 25 MB".to_string());
+    }
+    let mut result = documents::extract_document(&name, &bytes, &mode).map_err(|err| err.to_string())?;
+    if mode != "text" && result.needs_ocr {
+        match result.ocr_kind.as_deref() {
+            Some("image") => {
+                let ocr = parse_ocr_bridge(android_ocr::recognize_image(&data_base64)?)?;
+                if ocr.ok {
+                    let text = ocr.text.unwrap_or_default().trim().to_string();
+                    if text.is_empty() {
+                        return Err("OCR selesai tetapi tidak menemukan teks pada gambar".to_string());
+                    }
+                    result.text = text;
+                    result.method = "OCR gambar ML Kit".to_string();
+                    result.sections = 1;
+                    result.needs_ocr = false;
+                } else {
+                    return Err(format!("OCR gagal: {}", ocr.error.unwrap_or_else(|| "kesalahan tidak dikenal".to_string())));
+                }
+            }
+            Some("pdf") => {
+                let ocr = parse_ocr_bridge(android_ocr::recognize_pdf(&data_base64, 20)?)?;
+                if ocr.ok {
+                    let text = ocr.text.unwrap_or_default().trim().to_string();
+                    if !text.is_empty() && (mode == "ocr" || text.chars().count() > result.text.chars().count()) {
+                        result.text = text;
+                        result.method = "OCR PDF ML Kit".to_string();
+                    }
+                    if let Some(processed) = ocr.pages_processed { result.sections = processed; }
+                    if let (Some(total), Some(processed)) = (ocr.pages_total, ocr.pages_processed) {
+                        if total > processed {
+                            result.warnings.push(format!("OCR PDF dibatasi {processed} dari {total} halaman agar proses tetap ringan."));
+                        }
+                    }
+                    result.needs_ocr = false;
+                } else if result.text.trim().is_empty() {
+                    return Err(format!("OCR PDF gagal: {}", ocr.error.unwrap_or_else(|| "kesalahan tidak dikenal".to_string())));
+                } else {
+                    result.warnings.push(format!("OCR PDF gagal: {}", ocr.error.unwrap_or_else(|| "kesalahan tidak dikenal".to_string())));
+                    result.needs_ocr = false;
+                }
+            }
+            Some("embedded_images") => {
+                let images = documents::embedded_images(&name, &bytes, 5);
+                let mut parts = Vec::new();
+                let mut failures = Vec::new();
+                for image in images {
+                    let encoded = STANDARD.encode(&image.bytes);
+                    match android_ocr::recognize_image(&encoded).and_then(parse_ocr_bridge) {
+                        Ok(ocr) if ocr.ok => {
+                            let text = ocr.text.unwrap_or_default().trim().to_string();
+                            if !text.is_empty() { parts.push(format!("--- OCR gambar {} ---\n{}", image.name, text)); }
+                        }
+                        Ok(ocr) => failures.push(format!("{}: {}", image.name, ocr.error.unwrap_or_else(|| "OCR gagal".to_string()))),
+                        Err(err) => failures.push(format!("{}: {}", image.name, err)),
+                    }
+                }
+                if !parts.is_empty() {
+                    if !result.text.trim().is_empty() { result.text.push_str("\n\n"); }
+                    result.text.push_str(&parts.join("\n\n"));
+                    result.method = format!("{} + OCR gambar tertanam", result.method);
+                    result.sections += parts.len();
+                }
+                if !failures.is_empty() {
+                    result.warnings.push(format!("Sebagian gambar tertanam gagal OCR: {}", failures.join("; ")));
+                }
+                result.needs_ocr = false;
+                if result.text.trim().is_empty() {
+                    return Err("OCR gambar tertanam tidak menemukan teks".to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+    documents::refresh_counts(&mut result);
+    Ok(result)
+}
+
+#[tauri::command]
+async fn extract_document_text(name: String, data_base64: String, mode: String) -> CmdResult<documents::DocumentExtractResult> {
+    tokio::task::spawn_blocking(move || extract_document_text_blocking(name, data_base64, mode))
+        .await
+        .map_err(|err| err.to_string())?
+}
+
 #[tauri::command]
 fn location_integrity() -> CmdResult<serde_json::Value> {
     let raw = android_location::check()?;
@@ -1071,7 +1175,7 @@ pub fn run() {
             list_watchlist, add_watchlist, update_watchlist, delete_watchlist, list_alerts, save_alert, delete_alert, crypto_overview, crypto_ticker, crypto_klines, crypto_indicators, crypto_trade_plan, crypto_position_size, crypto_ladder, list_trade_journal, save_trade_journal, delete_trade_journal, cve_refresh, export_encrypted_backup, list_encrypted_backups, import_encrypted_backup, network_diagnose, port_scan,
             earthquake_refresh, list_earthquakes, earthquake_distance, weather_fetch,
             list_world_clocks, save_world_clock, delete_world_clock, convert_time,
-            list_events, save_event, delete_event, list_notes, save_note, delete_note, list_tasks, save_task, delete_task, list_alarms, save_alarm, delete_alarm, mark_alarm_fired, set_alarm_pin, alarm_pin_set, verify_alarm_pin, exit_app, last_panic_log, clear_panic_log, last_android_crash_log, clear_android_crash_log, last_android_exit_log, clear_android_exit_log, location_integrity, save_alarm_sound, list_alarm_sounds, get_alarm_sound_data, list_ai_providers, save_ai_provider, delete_ai_provider, ai_chat,
+            list_events, save_event, delete_event, list_notes, save_note, delete_note, list_tasks, save_task, delete_task, list_alarms, save_alarm, delete_alarm, mark_alarm_fired, set_alarm_pin, alarm_pin_set, verify_alarm_pin, exit_app, last_panic_log, clear_panic_log, last_android_crash_log, clear_android_crash_log, last_android_exit_log, clear_android_exit_log, location_integrity, extract_document_text, save_alarm_sound, list_alarm_sounds, get_alarm_sound_data, list_ai_providers, save_ai_provider, delete_ai_provider, ai_chat,
             list_notifications, create_notification, mark_notification_read, clear_notifications
         ])
         .run(tauri::generate_context!())

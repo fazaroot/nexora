@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import type {
   AiChatOutput, AiMessage, AiProvider, AiProviderInput, AlarmInput, AlarmItem, AlarmSoundInfo, AppInfo, AuthInput, CalendarEvent, CalendarEventInput, ConnectionHistory, CryptoAlert, CryptoOverview, CryptoWatchlistItem,
-  DashboardWidget, EarthquakeRecord, EarthquakeRefresh, ExecOutput, IndicatorSet, Kline, LadderInput, LadderOutput, LocalCommandOutput, LocalDeviceInfo, LocalDirectory, LocalRoot, Note, NoteInput, NotificationItem, PositionSizeInput, PositionSizeOutput, TradePlanInput, TradePlanOutput,
+  DashboardWidget, DocumentExtractResult, EarthquakeRecord, EarthquakeRefresh, ExecOutput, IndicatorSet, Kline, LadderInput, LadderOutput, LocalCommandOutput, LocalDeviceInfo, LocalDirectory, LocalRoot, Note, NoteInput, NotificationItem, PositionSizeInput, PositionSizeOutput, TradePlanInput, TradePlanOutput,
   BackupInfo, BiometricStatus, CveRefresh, FileTransferResult, LocationIntegrityResult, NetworkDiagnosticResult, PortScanResult, SftpList, SshSnippet, SshSnippetInput, SshTestResult, StorageInfo, TaskInput, TaskItem, Ticker24h, TradeJournalEntry, TradeJournalInput, VaultStatus, VpsMetrics, VpsServer, VpsServerInput, WeatherSummary, WorldClock,
 } from './types';
 
@@ -366,6 +366,16 @@ export const api = {
   async lastAndroidExitLog(): Promise<string | null> { return isTauri ? call('last_android_exit_log') : null; },
   async clearAndroidExitLog() { if (!isTauri) return; return call('clear_android_exit_log'); },
   async locationIntegrity(): Promise<LocationIntegrityResult> { return isTauri ? call('location_integrity') : { permission_granted: false, status: 'unavailable', message: 'Anti Fake GPS hanya tersedia di Android', mock_apps: [] }; },
+  async extractDocumentText(name: string, dataBase64: string, mode: string): Promise<DocumentExtractResult> {
+    if (isTauri) return call('extract_document_text', { name, dataBase64, mode });
+    const ext = name.split('.').pop()?.toLowerCase() ?? '';
+    if (!['txt', 'md', 'csv', 'tsv', 'json', 'xml', 'html', 'htm', 'log'].includes(ext)) throw new Error('OCR dan ekstraksi dokumen hanya tersedia di aplikasi Android');
+    const binary = atob(dataBase64);
+    const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+    let text = new TextDecoder().decode(bytes);
+    if (ext === 'html' || ext === 'htm' || ext === 'xml') text = text.replace(/<script[\s\S]*?<\/script>/gi, '').replace(/<style[\s\S]*?<\/style>/gi, '').replace(/<[^>]+>/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+    return { file_name: name, format: ext.toUpperCase(), method: 'Ekstraksi teks browser preview', text, char_count: text.length, word_count: text.trim() ? text.trim().split(/\s+/).length : 0, sections: 1, warnings: [], needs_ocr: false, ocr_kind: null };
+  },
   async listNotifications(): Promise<NotificationItem[]> { return isTauri ? call('list_notifications') : loadFallback().notifications; },
   async createNotification(category: string, title: string, body: string, source: string, externalId?: string): Promise<NotificationItem | null> {
     if (isTauri) return call('create_notification', { category, title, body, source, externalId: externalId ?? null });
