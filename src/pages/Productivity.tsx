@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Archive, Bell, CalendarPlus, Check, Clock3, Pin, Plus, Save, Search, Trash2 } from 'lucide-react';
+import { Archive, Bell, CalendarPlus, Check, ChevronLeft, ChevronRight, Clock3, Pin, Plus, Save, Search, Trash2 } from 'lucide-react';
 import { api } from '../lib/api';
 import type { AlarmItem, AlarmNativeStatus, AlarmSoundInfo, CalendarEvent, CalendarEventInput, CveRefresh, Note, NoteInput, NotificationItem, TaskInput, TaskItem, WorldClock } from '../lib/types';
 import { previewAlarmSound } from '../lib/alarmSound';
@@ -265,6 +265,14 @@ export function NotificationsPage() {
   const [success, setSuccess] = useState('');
   const [cveKeywords, setCveKeywords] = useState('PHP, OpenSSH, Docker, Linux Kernel');
   const [cveResult, setCveResult] = useState<CveRefresh | null>(null);
+  const [cvePage, setCvePage] = useState(0);
+  const cvePageSize = 5;
+  const cveMatches = cveResult?.matches ?? [];
+  const cvePageCount = Math.max(1, Math.ceil(cveMatches.length / cvePageSize));
+  const safeCvePage = Math.min(cvePage, cvePageCount - 1);
+  const visibleCveMatches = cveMatches.slice(safeCvePage * cvePageSize, safeCvePage * cvePageSize + cvePageSize);
+  const cveRangeStart = cveMatches.length ? safeCvePage * cvePageSize + 1 : 0;
+  const cveRangeEnd = Math.min(cveMatches.length, safeCvePage * cvePageSize + cvePageSize);
   const load = async () => setItems(await api.listNotifications());
   useEffect(() => { load().catch((err) => setError(String(err))); api.listSettings().then((rows) => { const saved = rows.find(([key]) => key === 'cve_keywords')?.[1]; if (saved) setCveKeywords(saved); }).catch(() => undefined); }, []);
   const categories = Array.from(new Set(items.map((item) => item.category)));
@@ -276,10 +284,10 @@ export function NotificationsPage() {
       {success && <SuccessBox message={success} />}
       <div className="glass-soft mb-4 p-3">
         <div className="grid gap-3 md:grid-cols-[1fr_auto]">
-          <Field label="CVE Watcher — keyword CISA KEV"><input className="input" value={cveKeywords} onChange={(e) => setCveKeywords(e.target.value)} placeholder="PHP, OpenSSH, Docker, Linux Kernel" /></Field>
-          <div className="flex items-end"><button className="btn btn-primary" onClick={async () => { try { setError(''); await api.setSetting('cve_keywords', cveKeywords); const result = await api.cveRefresh(cveKeywords.split(',').map((item) => item.trim()).filter(Boolean)); setCveResult(result); setSuccess(`${result.matches.length} CVE cocok, ${result.notifications_created} notifikasi baru dari CISA KEV.`); await load(); } catch (err) { setError(String(err)); } }}>Cek CVE</button></div>
+          <Field label="CVE Watcher — keyword CISA KEV"><input className="input" value={cveKeywords} onChange={(e) => { setCveKeywords(e.target.value); setCvePage(0); }} placeholder="PHP, OpenSSH, Docker, Linux Kernel" /></Field>
+          <div className="flex items-end"><button className="btn btn-primary" onClick={async () => { try { setError(''); setCvePage(0); await api.setSetting('cve_keywords', cveKeywords); const result = await api.cveRefresh(cveKeywords.split(',').map((item) => item.trim()).filter(Boolean)); setCveResult(result); setCvePage(0); setSuccess(`${result.matches.length} CVE cocok, ${result.notifications_created} notifikasi baru dari CISA KEV.`); await load(); } catch (err) { setError(String(err)); } }}>Cek CVE</button></div>
         </div>
-        {cveResult && <div className="mt-3 space-y-2">{cveResult.matches.slice(0, 8).map((item) => <div key={item.cve_id} className="rounded-2xl border border-[var(--border)] p-3 text-sm"><strong>{item.cve_id} — {item.vendor_project} {item.product}</strong><span className="muted block">{item.vulnerability_name} • Due {item.due_date} • Keyword: {item.matched_keywords.join(', ')}</span></div>)}{!cveResult.matches.length && <p className="muted text-sm">Tidak ada CVE KEV yang cocok dengan keyword.</p>}<p className="faint text-xs">Sumber: {cveResult.source} • katalog {cveResult.catalog_version ?? '—'} • diambil {formatDateTime(cveResult.fetched_at)}</p></div>}
+        {cveResult && <div className="mt-3 space-y-2">{visibleCveMatches.map((item) => <div key={item.cve_id} className="rounded-2xl border border-[var(--border)] p-3 text-sm"><strong>{item.cve_id} — {item.vendor_project} {item.product}</strong><span className="muted block">{item.vulnerability_name} • Due {item.due_date} • Keyword: {item.matched_keywords.join(', ')}</span></div>)}{!cveResult.matches.length && <p className="muted text-sm">Tidak ada CVE KEV yang cocok dengan keyword.</p>}{cveMatches.length > 0 && <div className="flex items-center justify-between gap-3 pt-1"><button className="btn" disabled={safeCvePage <= 0} onClick={() => setCvePage(Math.max(0, safeCvePage - 1))}><ChevronLeft size={16} /> Previous</button><span className="muted text-sm font-bold">Halaman {safeCvePage + 1} / {cvePageCount} • {cveRangeStart}-{cveRangeEnd} dari {cveMatches.length}</span><button className="btn" disabled={safeCvePage >= cvePageCount - 1} onClick={() => setCvePage(Math.min(cvePageCount - 1, safeCvePage + 1))}>Next <ChevronRight size={16} /></button></div>}<p className="faint text-xs">Sumber: {cveResult.source} • katalog {cveResult.catalog_version ?? '—'} • diambil {formatDateTime(cveResult.fetched_at)}</p></div>}
       </div>
       <div className="flex flex-wrap gap-2"><button className={`btn ${category === 'all' ? 'btn-primary' : ''}`} onClick={() => setCategory('all')}>Semua</button>{categories.map((item) => <button key={item} className={`btn ${category === item ? 'btn-primary' : ''}`} onClick={() => setCategory(item)}>{item}</button>)}</div>
       <div className="mt-4 space-y-2">{visible.map((item) => <div key={item.id} className={`glass-soft flex items-start justify-between gap-3 p-3 ${item.read ? 'opacity-70' : ''}`}><span className="flex gap-3"><span className="grid h-10 w-10 place-items-center rounded-full bg-[rgba(255,121,0,.14)] text-[var(--accent-3)]"><Bell size={18} /></span><span><strong>{item.title}</strong><span className="muted block text-sm">{item.body}</span><span className="faint text-xs">{item.category} • {item.source} • {formatDateTime(item.created_at)}</span></span></span><button className="btn" onClick={async () => { await api.markNotificationRead(item.id, !item.read); await load(); }}>{item.read ? 'Tandai belum' : 'Tandai dibaca'}</button></div>)}{!visible.length && <EmptyState title="Tidak ada notifikasi" body="Notifikasi baru dari modul NEXORA akan muncul di sini." />}</div>

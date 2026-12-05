@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ExternalLink, Newspaper, RefreshCw, Save, Search } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ExternalLink, Newspaper, RefreshCw, Save, Search } from 'lucide-react';
 import { api } from '../lib/api';
 import type { FinancialNewsArticle, FinancialNewsResult } from '../lib/types';
 import { formatDateTime, timeAgo } from '../lib/utils';
@@ -14,6 +14,8 @@ const categories = [
   { id: 'indonesia', label: 'Indonesia' },
 ];
 
+const PAGE_SIZE = 5;
+
 export function NewsPage() {
   const [category, setCategory] = useState('global');
   const [query, setQuery] = useState('');
@@ -21,11 +23,13 @@ export function NewsPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const [page, setPage] = useState(0);
 
   const load = async (nextCategory = category, nextQuery = query) => {
     setLoading(true);
     setError('');
     setSuccess('');
+    setPage(0);
     try {
       setResult(await api.financialNews(nextCategory, nextQuery.trim() || undefined, 25));
     } catch (err) {
@@ -34,6 +38,13 @@ export function NewsPage() {
       setLoading(false);
     }
   };
+
+  const articles = result?.articles ?? [];
+  const pageCount = Math.max(1, Math.ceil(articles.length / PAGE_SIZE));
+  const safePage = Math.min(page, pageCount - 1);
+  const visibleArticles = articles.slice(safePage * PAGE_SIZE, safePage * PAGE_SIZE + PAGE_SIZE);
+  const rangeStart = articles.length ? safePage * PAGE_SIZE + 1 : 0;
+  const rangeEnd = Math.min(articles.length, safePage * PAGE_SIZE + PAGE_SIZE);
 
   useEffect(() => { load('global', ''); }, []);
 
@@ -68,15 +79,15 @@ export function NewsPage() {
           <Field label="Cari topik"><div className="relative"><Search className="muted absolute left-3 top-3" size={16} /><input className="input pl-9" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Bitcoin ETF, Federal Reserve, rupiah" onKeyDown={(event) => { if (event.key === 'Enter') load(category, query); }} /></div></Field>
           <div className="flex items-end"><button className="btn btn-primary" disabled={loading} onClick={() => load(category, query)}>Cari berita</button></div>
         </div>
-        {result && <div className="mt-3 flex flex-wrap gap-2"><StatusPill tone={result.from_cache ? 'warning' : 'success'}>{result.from_cache ? 'Cache GDELT' : 'GDELT live'}</StatusPill><StatusPill tone="muted">{result.articles.length} artikel</StatusPill><span className="muted text-sm">Sumber: {result.source} • diambil {formatDateTime(result.fetched_at)}</span></div>}
+        {result && <div className="mt-3 flex flex-wrap gap-2"><StatusPill tone={result.from_cache ? 'warning' : 'success'}>{result.from_cache ? 'Cache GDELT' : 'GDELT live'}</StatusPill><StatusPill tone="muted">{result.articles.length} artikel</StatusPill>{result.articles.length > 0 && <StatusPill tone="muted">Menampilkan {rangeStart}-{rangeEnd}</StatusPill>}<span className="muted text-sm">Sumber: {result.source} • diambil {formatDateTime(result.fetched_at)}</span></div>}
       </Card>
 
       {loading && !result ? <Card><Loading label="Memuat berita finansial" /></Card> : null}
 
       <Card>
-        <SectionTitle title="Headline terbaru" subtitle="Waktu adalah waktu GDELT melihat artikel, bukan selalu waktu publikasi asli." />
+        <SectionTitle title="Headline terbaru" subtitle="Ditampilkan 5 artikel per halaman. Waktu adalah waktu GDELT melihat artikel, bukan selalu waktu publikasi asli." />
         <div className="space-y-3">
-          {result?.articles.map((article) => (
+          {visibleArticles.map((article) => (
             <article key={article.url} className="glass-soft overflow-hidden p-3">
               <div className="flex gap-3">
                 {article.image_url && <img src={article.image_url} alt="" loading="lazy" className="hidden h-20 w-28 shrink-0 rounded-2xl object-cover sm:block" onError={(event) => { event.currentTarget.style.display = 'none'; }} />}
@@ -94,6 +105,7 @@ export function NewsPage() {
           {result && !result.articles.length && <EmptyState title="Tidak ada headline" body="GDELT tidak mengembalikan artikel untuk kategori atau pencarian ini. Coba kategori Global atau kata kunci lain." />}
           {!result && !loading && <EmptyState title="Berita belum termuat" body="Tekan Refresh untuk mengambil headline finansial global dari GDELT." />}
         </div>
+        {articles.length > 0 && <div className="mt-4 flex items-center justify-between gap-3"><button className="btn" disabled={safePage <= 0} onClick={() => setPage(Math.max(0, safePage - 1))}><ChevronLeft size={16} /> Previous</button><span className="muted text-sm font-bold">Halaman {safePage + 1} / {pageCount}</span><button className="btn" disabled={safePage >= pageCount - 1} onClick={() => setPage(Math.min(pageCount - 1, safePage + 1))}>Next <ChevronRight size={16} /></button></div>}
       </Card>
     </div>
   );
