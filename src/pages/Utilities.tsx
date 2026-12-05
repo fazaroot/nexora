@@ -1,16 +1,16 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import jsQR from 'jsqr';
 import { api } from '../lib/api';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import type { DocumentExtractResult, LanDiscoveryResult, LocationIntegrityResult, NetworkDiagnosticResult, PortScanResult, SpeedTestResult, TcpPingResult, WifiAnalysisResult } from '../lib/types';
+import type { DocumentExtractResult, GithubSearchResult, LanDiscoveryResult, LocationIntegrityResult, NetworkDiagnosticResult, PortScanResult, SpeedTestResult, TcpPingResult, WifiAnalysisResult } from '../lib/types';
 import { Card, ErrorBox, Field, SectionTitle, StatusPill, SuccessBox } from '../components/ui';
 import { bytesLabel } from '../lib/utils';
 
-type ToolId = 'converter' | 'calculator' | 'password' | 'json' | 'base64' | 'timestamp' | 'text' | 'network' | 'wifi' | 'lan' | 'speedtest' | 'ping' | 'netdiag' | 'portscan' | 'fakegps' | 'qr' | 'ocr' | 'file';
+type ToolId = 'converter' | 'calculator' | 'password' | 'json' | 'base64' | 'timestamp' | 'text' | 'network' | 'wifi' | 'lan' | 'speedtest' | 'ping' | 'github' | 'netdiag' | 'portscan' | 'fakegps' | 'qr' | 'ocr' | 'file';
 
 const tools: { id: ToolId; label: string }[] = [
-  { id: 'converter', label: 'Unit Converter' }, { id: 'calculator', label: 'Calculator' }, { id: 'password', label: 'Password Generator' }, { id: 'json', label: 'JSON Formatter' }, { id: 'base64', label: 'Base64' }, { id: 'timestamp', label: 'Timestamp' }, { id: 'text', label: 'Text Tools' }, { id: 'network', label: 'Network Info' }, { id: 'wifi', label: 'WiFi Analyzer' }, { id: 'lan', label: 'LAN Discovery' }, { id: 'speedtest', label: 'Speed Test' }, { id: 'ping', label: 'Ping TCP' }, { id: 'netdiag', label: 'Network Diagnostic' }, { id: 'portscan', label: 'Port Scan' }, { id: 'fakegps', label: 'Anti Fake GPS' }, { id: 'qr', label: 'QR Tools' }, { id: 'ocr', label: 'OCR & Dokumen' }, { id: 'file', label: 'File Info' },
+  { id: 'converter', label: 'Unit Converter' }, { id: 'calculator', label: 'Calculator' }, { id: 'password', label: 'Password Generator' }, { id: 'json', label: 'JSON Formatter' }, { id: 'base64', label: 'Base64' }, { id: 'timestamp', label: 'Timestamp' }, { id: 'text', label: 'Text Tools' }, { id: 'network', label: 'Network Info' }, { id: 'wifi', label: 'WiFi Analyzer' }, { id: 'lan', label: 'LAN Discovery' }, { id: 'speedtest', label: 'Speed Test' }, { id: 'ping', label: 'Ping TCP' }, { id: 'github', label: 'GitHub Repo' }, { id: 'netdiag', label: 'Network Diagnostic' }, { id: 'portscan', label: 'Port Scan' }, { id: 'fakegps', label: 'Anti Fake GPS' }, { id: 'qr', label: 'QR Tools' }, { id: 'ocr', label: 'OCR & Dokumen' }, { id: 'file', label: 'File Info' },
 ];
 
 export function UtilitiesPage() {
@@ -33,6 +33,7 @@ export function UtilitiesPage() {
       {tool === 'lan' && <LanDiscovery />}
       {tool === 'speedtest' && <SpeedTest />}
       {tool === 'ping' && <TcpPing />}
+      {tool === 'github' && <GithubRepoSearch />}
       {tool === 'netdiag' && <NetworkDiagnostic />}
       {tool === 'portscan' && <PortScan />}
       {tool === 'fakegps' && <AntiFakeGps />}
@@ -185,13 +186,35 @@ function LanDiscovery() {
   return <Card><SectionTitle title="LAN Discovery" subtitle="Scan subnet privat /24 dengan TCP connect ke port umum untuk menemukan perangkat yang merespons. Perangkat tanpa port TCP umum terbuka bisa tidak muncul; gunakan hanya pada LAN milikmu." />{error && <ErrorBox message={error} />}<div className="grid gap-3 md:grid-cols-[1fr_auto]"><Field label="Subnet privat (kosong = otomatis)"><input className="input" value={subnet} onChange={(e) => setSubnet(e.target.value)} placeholder="192.168.1.0/24" /></Field><div className="flex items-end"><button className="btn btn-primary" disabled={loading} onClick={run}>{loading ? 'Scan LAN…' : 'Scan LAN'}</button></div></div>{result && <div className="mt-4 space-y-3"><div className="grid gap-3 md:grid-cols-3"><Metric label="Subnet" value={result.subnet} /><Metric label="IP lokal" value={result.local_ip ?? '—'} /><Metric label="Perangkat" value={String(result.devices.length)} /></div><div className="space-y-2">{visibleDevices.map((item) => <div key={item.ip} className="glass-soft p-3"><div className="flex min-w-0 flex-wrap items-start justify-between gap-2"><span className="min-w-0"><strong>{item.ip}</strong><span className="muted block text-xs">{item.label}{item.latency_ms !== null ? ` • ${item.latency_ms} ms` : ''}</span></span><span className="chip">{item.open_ports.length} port</span></div><div className="mt-2 flex flex-wrap gap-2">{item.open_ports.map((port) => <span key={port.port} className="chip">{port.port}/{port.service}</span>)}</div></div>)}{!devices.length && <p className="muted text-sm">Tidak ada perangkat dengan port TCP umum terbuka yang merespons.</p>}</div>{devices.length > 0 && <div className="flex items-center justify-between gap-3"><button className="btn" disabled={safePage <= 0} onClick={() => setPage(Math.max(0, safePage - 1))}><ChevronLeft size={16} /> Previous</button><span className="muted text-sm font-bold">Halaman {safePage + 1} / {pageCount} • {safePage * pageSize + 1}-{Math.min(devices.length, safePage * pageSize + pageSize)} dari {devices.length}</span><button className="btn" disabled={safePage >= pageCount - 1} onClick={() => setPage(Math.min(pageCount - 1, safePage + 1))}>Next <ChevronRight size={16} /></button></div>}<p className="muted break-words text-sm [overflow-wrap:anywhere]">{result.note} Gateway dugaan: {result.gateway_hint ?? '—'}. Dicek {new Date(result.scanned_at).toLocaleString('id-ID')}.</p></div>}</Card>;
 }
 
+function useAnimatedNumber(value: number | null, duration = 950) {
+  const [display, setDisplay] = useState(0);
+  useEffect(() => {
+    if (value === null) { setDisplay(0); return; }
+    let frame = 0;
+    const started = performance.now();
+    const tick = (now: number) => {
+      const progress = Math.min(1, (now - started) / duration);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      setDisplay(value * eased);
+      if (progress < 1) frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [value, duration]);
+  return display;
+}
+
 function SpeedTest() {
   const [result, setResult] = useState<SpeedTestResult | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-  const run = async () => { setLoading(true); try { setError(''); setResult(await api.speedTest()); } catch (err) { setError(String(err)); } finally { setLoading(false); } };
+  const animatedDownload = useAnimatedNumber(result?.download_mbps ?? null);
+  const animatedUpload = useAnimatedNumber(result?.upload_mbps ?? null, 800);
+  const run = async () => { setLoading(true); setResult(null); try { setError(''); setResult(await api.speedTest()); } catch (err) { setError(String(err)); } finally { setLoading(false); } };
   const fmt = (value: number | null, suffix = 'Mbps') => value === null ? '—' : `${value.toFixed(2)} ${suffix}`;
-  return <Card><SectionTitle title="Speed Test" subtitle="Download/upload memakai endpoint pengukuran Cloudflare. Tes memakai sekitar 25 MB download dan 5 MB upload, jadi hati-hati di data metered." />{error && <ErrorBox message={error} />}<button className="btn btn-primary" disabled={loading} onClick={run}>{loading ? 'Menguji…' : 'Mulai Speed Test'}</button>{result && <div className="mt-4 grid gap-3 md:grid-cols-2"><Metric label="Download" value={fmt(result.download_mbps)} /><Metric label="Upload" value={fmt(result.upload_mbps)} /><Metric label="Latency" value={fmt(result.latency_ms, 'ms')} /><Metric label="Jitter" value={fmt(result.jitter_ms, 'ms')} /><Metric label="Data download" value={bytesLabel(result.download_bytes)} /><Metric label="Data upload" value={bytesLabel(result.upload_bytes)} /><div className="glass-soft p-3 md:col-span-2"><p className="faint text-xs font-bold uppercase">Server</p><p className="mt-1 break-words [overflow-wrap:anywhere]">{result.server} • {result.message}</p><p className="faint mt-1 text-xs">Dicek {new Date(result.checked_at).toLocaleString('id-ID')}</p></div></div>}</Card>;
+  const downloadAngle = result?.download_mbps ? Math.min(118, Math.max(-118, -118 + Math.log10(result.download_mbps + 1) * 92)) : -118;
+  const maxSpeed = Math.max(result?.download_mbps ?? 0, result?.upload_mbps ?? 0, 1);
+  return <Card><SectionTitle title="Speed Test" subtitle="Download/upload memakai endpoint pengukuran Cloudflare. Tes memakai sekitar 25 MB download dan 5 MB upload, jadi hati-hati di data metered." />{error && <ErrorBox message={error} />}<div className="grid gap-4 md:grid-cols-[220px_1fr] md:items-center"><div><div className="speed-gauge">{loading && <div className="speed-ring" />}<div className={`speed-needle ${loading ? 'speed-needle-sweep' : ''}`} style={loading ? undefined : { transform: `rotate(${downloadAngle}deg)` }} /></div><p className="mt-3 text-center text-3xl font-black">{loading ? '…' : result ? `${animatedDownload.toFixed(2)} Mbps` : 'Siap'}</p><p className="muted text-center text-sm">{loading ? 'Menguji latency, download, lalu upload…' : result ? 'Download' : 'Tekan mulai untuk menguji'}</p>{loading && <div className="speed-shimmer mx-auto mt-3 h-2 w-44 rounded-full bg-[rgba(170,180,197,.16)]"><span /></div>}</div><div className="space-y-3"><button className="btn btn-primary" disabled={loading} onClick={run}>{loading ? 'Menguji…' : 'Mulai Speed Test'}</button>{result && <div className="space-y-3"><div><div className="mb-1 flex justify-between gap-3 text-sm"><span className="muted">Download</span><strong>{animatedDownload.toFixed(2)} Mbps</strong></div><div className="h-3 overflow-hidden rounded-full bg-[rgba(255,255,255,.08)]"><div className="speed-bar h-full rounded-full" style={{ width: `${Math.min(100, ((result.download_mbps ?? 0) / maxSpeed) * 100)}%`, background: 'var(--accent)' }} /></div></div><div><div className="mb-1 flex justify-between gap-3 text-sm"><span className="muted">Upload</span><strong>{animatedUpload.toFixed(2)} Mbps</strong></div><div className="h-3 overflow-hidden rounded-full bg-[rgba(255,255,255,.08)]"><div className="speed-bar h-full rounded-full" style={{ width: `${Math.min(100, ((result.upload_mbps ?? 0) / maxSpeed) * 100)}%`, background: 'var(--info)' }} /></div></div><div className="grid gap-3 md:grid-cols-2"><Metric label="Latency" value={fmt(result.latency_ms, 'ms')} /><Metric label="Jitter" value={fmt(result.jitter_ms, 'ms')} /><Metric label="Data download" value={bytesLabel(result.download_bytes)} /><Metric label="Data upload" value={bytesLabel(result.upload_bytes)} /></div><div className="glass-soft p-3"><p className="faint text-xs font-bold uppercase">Server</p><p className="mt-1 break-words [overflow-wrap:anywhere]">{result.server} • {result.message}</p><p className="faint mt-1 text-xs">Dicek {new Date(result.checked_at).toLocaleString('id-ID')}</p></div></div>}</div></div></Card>;
 }
 
 function TcpPing() {
@@ -203,6 +226,19 @@ function TcpPing() {
   const [loading, setLoading] = useState(false);
   const run = async () => { setLoading(true); try { setError(''); setResult(await api.tcpPing(host, Number(port), Number(count))); } catch (err) { setError(String(err)); } finally { setLoading(false); } };
   return <Card><SectionTitle title="Ping TCP" subtitle="Latency dari TCP connect berulang. Ini bukan ICMP ping, jadi port tujuan harus terbuka agar latency terbaca." />{error && <ErrorBox message={error} />}<div className="grid gap-3 md:grid-cols-[1fr_140px_140px_auto]"><Field label="Host / IP"><input className="input" value={host} onChange={(e) => setHost(e.target.value)} placeholder="1.1.1.1 atau 192.168.1.1" /></Field><Field label="Port"><input className="input" type="number" value={port} onChange={(e) => setPort(e.target.value)} /></Field><Field label="Jumlah"><input className="input" type="number" min={1} max={10} value={count} onChange={(e) => setCount(e.target.value)} /></Field><div className="flex items-end"><button className="btn btn-primary" disabled={loading} onClick={run}>{loading ? 'Ping…' : 'Ping'}</button></div></div>{result && <div className="mt-4 grid gap-3 md:grid-cols-2"><Metric label="Target" value={`${result.host}:${result.port} (${result.ip})`} /><Metric label="Berhasil" value={`${result.successes}/${result.attempts} • loss ${result.loss_percent.toFixed(1)}%`} /><Metric label="Min / Avg / Max" value={`${result.min_ms ?? '—'} / ${result.avg_ms !== null ? result.avg_ms.toFixed(1) : '—'} / ${result.max_ms ?? '—'} ms`} /><Metric label="Jitter" value={result.jitter_ms !== null ? `${result.jitter_ms.toFixed(1)} ms` : '—'} /><div className="glass-soft p-3 md:col-span-2"><p className="faint text-xs font-bold uppercase">Sampel</p><p className="mt-1 break-words [overflow-wrap:anywhere]">{result.samples_ms.length ? result.samples_ms.map((item) => `${item} ms`).join(', ') : 'Tidak ada sampel berhasil'} • {result.message}</p></div></div>}</Card>;
+}
+
+function GithubRepoSearch() {
+  const [query, setQuery] = useState('telegram bot rust');
+  const [language, setLanguage] = useState('');
+  const [sort, setSort] = useState('stars');
+  const [page, setPage] = useState(1);
+  const [result, setResult] = useState<GithubSearchResult | null>(null);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+  const totalPages = result ? Math.max(1, Math.ceil(Math.min(result.total_count, 1000) / result.per_page)) : 1;
+  const run = async (nextPage = 1) => { setLoading(true); try { setError(''); const data = await api.githubSearchRepositories(query, sort, language, nextPage); setResult(data); setPage(data.page); } catch (err) { setError(String(err)); } finally { setLoading(false); } };
+  return <Card><SectionTitle title="GitHub Repo Search" subtitle="Cari repository publik lewat GitHub REST API tanpa token. GitHub membatasi pencarian tanpa token, jadi hasil bisa kena rate limit bila terlalu sering." />{error && <ErrorBox message={error} />}<div className="grid gap-3 md:grid-cols-[1fr_160px_180px_auto]"><Field label="Keyword"><input className="input" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="telegram bot rust" /></Field><Field label="Bahasa (opsional)"><input className="input" value={language} onChange={(e) => setLanguage(e.target.value)} placeholder="Rust" /></Field><Field label="Urutkan"><select className="input" value={sort} onChange={(e) => setSort(e.target.value)}><option value="stars">Stars</option><option value="forks">Forks</option><option value="updated">Terbaru update</option><option value="best">Best match</option></select></Field><div className="flex items-end"><button className="btn btn-primary" disabled={loading} onClick={() => run(1)}>{loading ? 'Mencari…' : 'Cari'}</button></div></div>{result && <div className="mt-4 space-y-3"><div className="grid gap-3 md:grid-cols-3"><Metric label="Total hasil" value={String(result.total_count)} /><Metric label="Halaman" value={`${result.page} / ${totalPages}`} /><Metric label="Sort" value={result.sort} /></div><div className="space-y-2">{result.repos.map((repo) => <div key={repo.full_name} className="glass-soft p-3"><div className="flex min-w-0 flex-wrap items-start justify-between gap-2"><span className="min-w-0"><strong className="break-words [overflow-wrap:anywhere]">{repo.full_name}</strong><span className="muted block break-words text-sm [overflow-wrap:anywhere]">{repo.description ?? 'Tidak ada deskripsi'}</span></span><span className="chip">★ {repo.stars}</span></div><div className="mt-2 flex flex-wrap gap-2"><span className="chip">{repo.language ?? 'Bahasa ?'}</span><span className="chip">Fork {repo.forks}</span><span className="chip">Issue {repo.open_issues}</span><span className="chip">Update {new Date(repo.updated_at).toLocaleDateString('id-ID')}</span></div><div className="mt-3 flex flex-wrap gap-2"><a className="btn btn-primary" href={repo.html_url} target="_blank" rel="noreferrer">Buka GitHub</a><button className="btn" onClick={() => navigator.clipboard?.writeText(repo.html_url)}>Copy URL</button></div></div>)}{!result.repos.length && <p className="muted text-sm">Tidak ada repository yang cocok.</p>}</div><div className="flex items-center justify-between gap-3"><button className="btn" disabled={loading || page <= 1} onClick={() => run(Math.max(1, page - 1))}><ChevronLeft size={16} /> Previous</button><span className="muted text-sm font-bold">Halaman {page} / {totalPages} • {result.repos.length} repo</span><button className="btn" disabled={loading || page >= totalPages} onClick={() => run(Math.min(totalPages, page + 1))}>Next <ChevronRight size={16} /></button></div><p className="faint text-xs">Sumber: {result.source} • query {result.query} • diambil {new Date(result.fetched_at).toLocaleString('id-ID')}{result.incomplete_results ? ' • hasil GitHub tidak lengkap' : ''}</p></div>}</Card>;
 }
 
 function AntiFakeGps() {

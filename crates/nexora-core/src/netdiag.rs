@@ -547,7 +547,7 @@ fn mbps(bytes: u64, elapsed: Duration) -> Option<f64> {
 pub async fn speed_test() -> Result<SpeedTestResult> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(25))
-        .user_agent("NEXORA/0.1.16 speed test")
+        .user_agent("NEXORA/0.1.17 speed test")
         .build()?;
     let server = "speed.cloudflare.com".to_string();
     let mut latency_samples = Vec::new();

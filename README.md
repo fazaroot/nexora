@@ -26,7 +26,8 @@ Android builds require JDK 17, Android SDK/NDK, and Rust Android targets. GitHub
 - Crypto market-cap context: CoinGecko public API when reachable; responses are cached for five minutes, rate limits fall back to labeled cache when available, and failures are shown as unavailable instead of fabricated values. The line chart updates from Binance miniTicker WebSocket ticks while the Crypto page is visible.
 - Earthquakes: BMKG open-data JSON feeds (`autogempa.json`, `gempaterkini.json`, `gempadirasakan.json`). BMKG is credited in the app. Notifications are for newly published information, not guaranteed advance warnings.
 - Weather: BMKG public forecast API when the user configures an `adm4` region code.
-- CVE watcher: CISA Known Exploited Vulnerabilities JSON feed, filtered locally by user keywords and deduped into notifications.
+- CVE watcher: CISA Known Exploited Vulnerabilities JSON feed, filtered locally by user keywords and deduped into notifications. CVE matches and Notification Center entries are paginated 5 per page with Previous/Next controls.
+- GitHub Repo Search uses the public GitHub REST API search endpoint without a token; GitHub unauthenticated search rate limits apply.
 - Financial news: GDELT DOC 2.0 API (free, no API key) for global financial headlines. GDELT provides titles and metadata, not full article bodies; NEXORA links to the original source and caches results with source/time labels.
 
 ## Security notes

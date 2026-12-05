@@ -112,6 +112,16 @@ html[data-theme='light'] .input { background: rgba(255,255,255,.72); }
 @keyframes splash-spin-rev { to { transform: rotate(-360deg); } }
 @keyframes splash-pulse { 0%, 100% { transform: scale(1); opacity: .75; } 50% { transform: scale(1.45); opacity: 1; } }
 @keyframes splash-load { 0% { transform: translateX(-110%); } 55% { transform: translateX(95%); } 100% { transform: translateX(240%); } }
+.speed-gauge { position: relative; width: 176px; height: 176px; margin-inline: auto; border-radius: 999px; border: 1px solid rgba(255,149,30,.35); background: radial-gradient(circle at 50% 62%, rgba(255,121,0,.18), rgba(25,32,46,.72) 58%, rgba(8,11,18,.92)); box-shadow: inset 0 0 34px rgba(255,121,0,.14), 0 18px 44px rgba(0,0,0,.28); overflow: hidden; }
+.speed-gauge::before { content: ''; position: absolute; inset: 14px; border-radius: inherit; border: 1px dashed rgba(245,247,250,.16); }
+.speed-gauge::after { content: ''; position: absolute; left: 50%; top: 50%; width: 18px; height: 18px; transform: translate(-50%, -50%); border-radius: 999px; background: var(--accent); box-shadow: 0 0 22px rgba(255,121,0,.9); }
+.speed-needle { position: absolute; left: calc(50% - 3px); bottom: 50%; width: 6px; height: 70px; border-radius: 999px; background: linear-gradient(180deg, var(--accent-3), var(--accent)); transform-origin: 50% 100%; transition: transform 1.1s cubic-bezier(.2,.8,.2,1); box-shadow: 0 0 18px rgba(255,121,0,.65); }
+.speed-needle-sweep { animation: speed-sweep 1.15s ease-in-out infinite alternate; }
+.speed-ring { position: absolute; inset: 28px; border-radius: inherit; border: 1px solid rgba(85,168,255,.22); animation: splash-pulse 1.5s ease-in-out infinite; }
+.speed-shimmer { overflow: hidden; }
+.speed-shimmer span { display: block; height: 100%; width: 42%; border-radius: inherit; background: linear-gradient(90deg, var(--accent), var(--accent-3)); animation: splash-load 1.05s ease-in-out infinite; }
+.speed-bar { transition: width 1s cubic-bezier(.2,.8,.2,1); }
+@keyframes speed-sweep { from { transform: rotate(-118deg); } to { transform: rotate(118deg); } }
 .terminal {
   background: #05070C; color: #D8FFE8; border: 1px solid rgba(54,211,153,.25); border-radius: 18px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-word;

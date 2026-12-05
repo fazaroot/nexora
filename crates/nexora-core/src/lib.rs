@@ -5,6 +5,7 @@ pub mod cve;
 pub mod documents;
 pub mod db;
 pub mod earthquake;
+pub mod github;
 pub mod error;
 pub mod local_device;
 pub mod models;

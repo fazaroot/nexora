@@ -2,7 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import type {
   AiChatOutput, AiMessage, AiProvider, AiProviderInput, AlarmInput, AlarmItem, AlarmNativeStatus, AlarmSoundInfo, AppInfo, AuthInput, CalendarEvent, CalendarEventInput, ConnectionHistory, CryptoAlert, CryptoOverview, CryptoWatchlistItem,
   DashboardWidget, DocumentExtractResult, EarthquakeRecord, EarthquakeRefresh, ExecOutput, IndicatorSet, Kline, LadderInput, LadderOutput, LocalCommandOutput, LocalDeviceInfo, LocalDirectory, LocalRoot, Note, NoteInput, NotificationItem, PositionSizeInput, PositionSizeOutput, TradePlanInput, TradePlanOutput,
-  BackupInfo, BiometricStatus, CveRefresh, FileTransferResult, FinancialNewsResult, LanDiscoveryResult, LocationIntegrityResult, NetworkDiagnosticResult, PortScanResult, SftpList, SpeedTestResult, SshSnippet, SshSnippetInput, SshTestResult, StorageInfo, TaskInput, TaskItem, TcpPingResult, Ticker24h, TradeJournalEntry, TradeJournalInput, VaultStatus, VpsMetrics, VpsServer, VpsServerInput, WeatherSummary, WifiAnalysisResult, WorldClock,
+  BackupInfo, BiometricStatus, CveRefresh, FileTransferResult, FinancialNewsResult, GithubSearchResult, LanDiscoveryResult, LocationIntegrityResult, NetworkDiagnosticResult, PortScanResult, SftpList, SpeedTestResult, SshSnippet, SshSnippetInput, SshTestResult, StorageInfo, TaskInput, TaskItem, TcpPingResult, Ticker24h, TradeJournalEntry, TradeJournalInput, VaultStatus, VpsMetrics, VpsServer, VpsServerInput, WeatherSummary, WifiAnalysisResult, WorldClock,
 } from './types';
 
 const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -276,6 +276,17 @@ export const api = {
   async tcpPing(host: string, port: number, count: number): Promise<TcpPingResult> { if (!isTauri) throw new Error('Ping TCP hanya tersedia di aplikasi Tauri/Android'); return call('tcp_ping', { host, port, count }); },
   async lanDiscovery(subnet?: string): Promise<LanDiscoveryResult> { if (!isTauri) throw new Error('LAN Discovery hanya tersedia di aplikasi Tauri/Android'); return call('lan_discovery', { subnet: subnet?.trim() || null }); },
   async speedTest(): Promise<SpeedTestResult> { if (!isTauri) throw new Error('Speed Test hanya tersedia di aplikasi Tauri/Android'); return call('speed_test'); },
+  async githubSearchRepositories(query: string, sort: string, language: string, page: number): Promise<GithubSearchResult> {
+    if (isTauri) return call('github_search_repositories', { query, sort, language: language.trim() || null, page });
+    const builtQuery = `${query.trim()}${language.trim() ? ` language:${language.trim()}` : ''}`;
+    const params = new URLSearchParams({ q: builtQuery, per_page: '5', page: String(page) });
+    if (sort !== 'best') { params.set('sort', sort); params.set('order', 'desc'); }
+    const response = await fetch(`https://api.github.com/search/repositories?${params.toString()}`, { headers: { Accept: 'application/vnd.github+json' } });
+    if (response.status === 403) throw new Error('GitHub membatasi pencarian tanpa token (rate limit). Tunggu sebentar lalu coba lagi.');
+    if (!response.ok) throw new Error(`GitHub Search HTTP ${response.status}`);
+    const raw = await response.json() as any;
+    return { query: builtQuery, sort, page, per_page: 5, total_count: raw.total_count ?? 0, incomplete_results: Boolean(raw.incomplete_results), repos: (raw.items ?? []).map((item: any) => ({ full_name: item.full_name, html_url: item.html_url, description: item.description ?? null, language: item.language ?? null, stars: item.stargazers_count ?? 0, forks: item.forks_count ?? 0, open_issues: item.open_issues_count ?? 0, updated_at: item.updated_at, owner_login: item.owner?.login ?? '' })), source: 'GitHub REST API Search Repositories', fetched_at: now() };
+  },
 
   async earthquakeRefresh(): Promise<EarthquakeRefresh> {
     if (isTauri) return call('earthquake_refresh');
