@@ -1,4 +1,4 @@
-export type PageId = 'dashboard' | 'vps' | 'crypto' | 'gempa' | 'ai' | 'time' | 'calendar' | 'notes' | 'tasks' | 'notifications' | 'utilities' | 'logs' | 'settings' | 'about';
+export type PageId = 'dashboard' | 'vps' | 'crypto' | 'news' | 'gempa' | 'ai' | 'time' | 'calendar' | 'notes' | 'tasks' | 'notifications' | 'utilities' | 'logs' | 'settings' | 'about';
 
 export interface AppInfo { name: string; version: string; tagline: string }
 export interface DashboardWidget { widget_id: string; visible: boolean; position: number; size: string }
@@ -35,6 +35,7 @@ export interface TaskItem { id: string; title: string; description: string; cate
 export interface AlarmItem { id: string; label: string; time: string; sound: string; repeat_days: string; enabled: boolean; last_fired_date: string | null; created_at: string; updated_at: string }
 export interface AlarmInput { id?: string | null; label: string; time: string; sound: string; repeat_days: string; enabled: boolean }
 export interface AlarmSoundInfo { id: string; name: string; bytes: number; mime: string }
+export interface AlarmNativeStatus { available: boolean; exact_allowed: boolean; notification_allowed: boolean; full_screen_allowed: boolean; scheduled_count: number; next_trigger_at: number | null; message: string }
 export interface TaskInput { id?: string | null; title: string; description: string; category: string; priority: string; due_at: string | null; completed: boolean; reminder_minutes: number }
 export interface AiProvider { id: string; name: string; kind: string; base_url: string; model: string; has_api_key: boolean; created_at: string; updated_at: string }
 export interface AiProviderInput { id?: string | null; name: string; kind: string; base_url: string; model: string; api_key?: string | null }
@@ -44,7 +45,7 @@ export interface NotificationItem { id: string; category: string; title: string;
 export interface StorageInfo { database_path: string; database_bytes: number; integrity: string; counts: [string, number][] }
 export interface VaultStatus { configured: boolean; unlocked: boolean; biometric_enabled?: boolean }
 export interface BiometricStatus { available: boolean; enabled: boolean; configured?: boolean; unlocked?: boolean; error?: string | null }
-export interface LocationIntegrityResult { permission_granted: boolean; status: string; message: string; is_mock?: boolean; provider?: string; latitude?: number; longitude?: number; accuracy_m?: number | null; speed_mps?: number | null; bearing_deg?: number | null; altitude_m?: number | null; time_ms?: number; age_seconds?: number; mock_apps?: string[] }
+export interface LocationIntegrityResult { permission_granted: boolean; status: string; message: string; is_mock?: boolean; fresh?: boolean; provider?: string; latitude?: number; longitude?: number; accuracy_m?: number | null; speed_mps?: number | null; bearing_deg?: number | null; altitude_m?: number | null; time_ms?: number; age_seconds?: number; mock_apps?: string[] }
 export interface LocalStorageVolume { label: string; path: string; total_bytes: number | null; available_bytes: number | null; used_percent: number | null }
 export interface LocalDeviceInfo { os_name: string; os_version: string | null; sdk_version: string | null; manufacturer: string | null; brand: string | null; model: string | null; build_id: string | null; kernel: string | null; arch: string; cpu_model: string | null; cpu_cores: number | null; ram_total_bytes: number | null; ram_available_bytes: number | null; uptime_seconds: number | null; battery_percent: number | null; battery_status: string | null; storage: LocalStorageVolume[] }
 export interface LocalRoot { label: string; path: string; writable: boolean }
@@ -65,3 +66,5 @@ export interface NetworkDiagnosticResult { target: string; dns_addresses: string
 export interface PortScanPort { port: number; state: string; service: string; latency_ms: number | null; banner: string | null }
 export interface PortScanResult { host: string; ip: string; ports: PortScanPort[]; open_count: number; note: string; scanned_at: string }
 export interface DocumentExtractResult { file_name: string; format: string; method: string; text: string; char_count: number; word_count: number; sections: number; warnings: string[]; needs_ocr: boolean; ocr_kind: string | null }
+export interface FinancialNewsArticle { title: string; url: string; domain: string; source_country: string; language: string; seen_at: string; image_url: string | null }
+export interface FinancialNewsResult { articles: FinancialNewsArticle[]; category: string; query: string; source: string; fetched_at: string; from_cache: boolean; errors: string[] }

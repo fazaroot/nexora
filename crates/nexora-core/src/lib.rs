@@ -9,6 +9,7 @@ pub mod error;
 pub mod local_device;
 pub mod models;
 pub mod netdiag;
+pub mod news;
 pub mod notifications;
 pub mod ssh;
 pub mod store;

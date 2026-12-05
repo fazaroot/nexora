@@ -1,8 +1,8 @@
 import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Bell, Bitcoin, Bot, CalendarDays, CheckSquare, Clock3, Home, Info, Menu, NotebookPen, ScrollText, Server, Settings, Sparkles, Waves, Wrench, X } from 'lucide-react';
+import { Bell, Bitcoin, Bot, CalendarDays, CheckSquare, Clock3, Home, Info, Menu, Newspaper, NotebookPen, ScrollText, Server, Settings, ShieldAlert, Sparkles, Waves, Wrench, X } from 'lucide-react';
 import { api } from './lib/api';
-import type { AlarmItem, PageId } from './lib/types';
+import type { AlarmItem, LocationIntegrityResult, PageId } from './lib/types';
 import { startAlarmSound, stopAlarmSound } from './lib/alarmSound';
 import { installClientErrorCapture, loadClientErrors, recordBreadcrumb } from './lib/errorLog';
 import { expandRecurring } from './lib/utils';
@@ -12,6 +12,7 @@ import { ErrorBoundary, Loading } from './components/ui';
 const Dashboard = lazy(() => import('./pages/Dashboard').then((module) => ({ default: module.Dashboard })));
 const VpsPage = lazy(() => import('./pages/Vps').then((module) => ({ default: module.VpsPage })));
 const CryptoPage = lazy(() => import('./pages/Crypto').then((module) => ({ default: module.CryptoPage })));
+const NewsPage = lazy(() => import('./pages/News').then((module) => ({ default: module.NewsPage })));
 const EarthquakePage = lazy(() => import('./pages/Earthquake').then((module) => ({ default: module.EarthquakePage })));
 const AiPage = lazy(() => import('./pages/Ai').then((module) => ({ default: module.AiPage })));
 const TimePage = lazy(() => import('./pages/Productivity').then((module) => ({ default: module.TimePage })));
@@ -27,6 +28,7 @@ const navItems: { id: PageId; label: string; icon: typeof Home }[] = [
   { id: 'dashboard', label: 'Dashboard', icon: Home },
   { id: 'vps', label: 'Saku VPS', icon: Server },
   { id: 'crypto', label: 'Crypto', icon: Bitcoin },
+  { id: 'news', label: 'Berita', icon: Newspaper },
   { id: 'gempa', label: 'Gempa', icon: Waves },
   { id: 'ai', label: 'AI', icon: Bot },
   { id: 'time', label: 'Waktu', icon: Clock3 },
@@ -41,7 +43,7 @@ const navItems: { id: PageId; label: string; icon: typeof Home }[] = [
 ];
 
 const titles: Record<PageId, string> = {
-  dashboard: 'Dashboard', vps: 'Saku VPS', crypto: 'Crypto Intelligence', gempa: 'Gempa BMKG', ai: 'AI Assistant', time: 'Waktu & Jam Dunia', calendar: 'Kalender', notes: 'Catatan', tasks: 'Tugas', notifications: 'Notifikasi', utilities: 'Utilitas', logs: 'Log Error', settings: 'Settings', about: 'About NEXORA',
+  dashboard: 'Dashboard', vps: 'Saku VPS', crypto: 'Crypto Intelligence', news: 'Berita Finansial', gempa: 'Gempa BMKG', ai: 'AI Assistant', time: 'Waktu & Jam Dunia', calendar: 'Kalender', notes: 'Catatan', tasks: 'Tugas', notifications: 'Notifikasi', utilities: 'Utilitas', logs: 'Log Error', settings: 'Settings', about: 'About NEXORA',
 };
 
 export default function App() {
@@ -53,8 +55,12 @@ export default function App() {
   const [previousPage, setPreviousPage] = useState<PageId>('dashboard');
   const [unread, setUnread] = useState(0);
   const [ringingAlarm, setRingingAlarm] = useState<AlarmItem | null>(null);
+  const [nativeRinging, setNativeRinging] = useState(false);
+  const [nativeAlarmAvailable, setNativeAlarmAvailable] = useState(false);
   const [alarmPin, setAlarmPin] = useState('');
   const [alarmPinError, setAlarmPinError] = useState('');
+  const [locationGate, setLocationGate] = useState<LocationIntegrityResult | null>(null);
+  const [locationChecking, setLocationChecking] = useState(false);
 
   useEffect(() => { recordBreadcrumb('app-start', page); return installClientErrorCapture((entry) => { api.setSetting('client_error_logs', JSON.stringify(loadClientErrors())).catch(() => undefined); api.setSetting('last_client_error', JSON.stringify(entry)).catch(() => undefined); }); }, []);
 
@@ -108,12 +114,47 @@ export default function App() {
   }, [settings.notify_calendar, settings.notify_tasks]);
 
   useEffect(() => {
+    api.syncNativeAlarms().then((status) => setNativeAlarmAvailable(status.available)).catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    if (!api.isTauri) return;
+    let cancelled = false;
+    const checkLocationGate = async () => {
+      setLocationChecking(true);
+      try {
+        const result = await api.locationIntegrity();
+        if (!cancelled) setLocationGate(result);
+      } catch {
+        if (!cancelled) setLocationGate(null);
+      } finally {
+        if (!cancelled) setLocationChecking(false);
+      }
+    };
+    checkLocationGate();
+    const onVisible = () => { if (document.visibilityState === 'visible') checkLocationGate(); };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onVisible);
+    return () => { cancelled = true; document.removeEventListener('visibilitychange', onVisible); window.removeEventListener('focus', onVisible); };
+  }, []);
+
+  useEffect(() => {
     const checkAlarms = async () => {
       if (ringingAlarm) return;
       try {
-        const alarms = await api.listAlarms();
         const now = new Date();
         const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+        const native = await api.ringingAlarm().catch(() => null);
+        if (native) {
+          setRingingAlarm(native);
+          setNativeRinging(true);
+          setAlarmPin('');
+          setAlarmPinError('');
+          await api.createNotification('alarm', `Alarm: ${native.label}`, `Alarm ${native.time} berbunyi`, 'NEXORA Alarm', `${native.id}:${today}`);
+          return;
+        }
+        if (nativeAlarmAvailable) return;
+        const alarms = await api.listAlarms();
         const nowMinutes = now.getHours() * 60 + now.getMinutes();
         const due = alarms.find((alarm) => {
           if (!alarm.enabled || alarm.last_fired_date === today) return false;
@@ -125,6 +166,7 @@ export default function App() {
         });
         if (due) {
           setRingingAlarm(due);
+          setNativeRinging(false);
           setAlarmPin('');
           setAlarmPinError('');
           startAlarmSound(due.sound);
@@ -133,9 +175,9 @@ export default function App() {
       } catch { /* alarm checker is best-effort while app is alive */ }
     };
     checkAlarms();
-    const timer = setInterval(checkAlarms, 5000);
+    const timer = setInterval(checkAlarms, 1000);
     return () => clearInterval(timer);
-  }, [ringingAlarm]);
+  }, [ringingAlarm, nativeAlarmAvailable]);
 
   const stopRingingAlarm = async () => {
     if (!ringingAlarm) return;
@@ -145,6 +187,9 @@ export default function App() {
     const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
     await api.markAlarmFired(ringingAlarm.id, today).catch(() => undefined);
     stopAlarmSound();
+    if (nativeRinging) await api.stopNativeAlarm().catch(() => undefined);
+    else await api.syncNativeAlarms().catch(() => undefined);
+    setNativeRinging(false);
     setRingingAlarm(null);
     setAlarmPin('');
     setAlarmPinError('');
@@ -161,6 +206,11 @@ export default function App() {
     else navigate('notifications');
   };
   const showOnboarding = settingsLoaded && settings.onboarding_done !== 'true';
+  const locationBlocked = Boolean(locationGate && (locationGate.is_mock || locationGate.status === 'mock_detected' || locationGate.status === 'permission_missing' || locationGate.status === 'permission_requested'));
+  const recheckLocationGate = async () => {
+    setLocationChecking(true);
+    try { setLocationGate(await api.locationIntegrity()); } catch { setLocationGate(null); } finally { setLocationChecking(false); }
+  };
   const primaryNav = useMemo(() => navItems.slice(0, 4), []);
 
   if (splash) {
@@ -202,6 +252,7 @@ export default function App() {
                 {page === 'dashboard' && <Dashboard navigate={navigate} settings={settings} />}
                 {page === 'vps' && <VpsPage />}
                 {page === 'crypto' && <CryptoPage />}
+                {page === 'news' && <NewsPage />}
                 {page === 'gempa' && <EarthquakePage />}
                 {page === 'ai' && <AiPage />}
                 {page === 'time' && <TimePage />}
@@ -232,6 +283,8 @@ export default function App() {
           </motion.div>
         </motion.div>}
       </AnimatePresence>
+
+      {locationBlocked && locationGate && <div className="fixed inset-0 z-[55] grid place-items-center bg-black/85 p-4"><div className="glass w-full max-w-md p-6 text-center"><ShieldAlert className="mx-auto text-[var(--error)]" size={44} /><h2 className="mt-3 text-3xl font-black">{locationGate.is_mock || locationGate.status === 'mock_detected' ? 'Fake GPS terdeteksi' : 'Verifikasi lokasi dibutuhkan'}</h2><p className="muted mt-2 text-sm leading-6">{locationGate.is_mock || locationGate.status === 'mock_detected' ? 'NEXORA menolak dibuka selama Android menandai lokasi sebagai mock/fake GPS. Matikan aplikasi fake GPS atau mock location, lalu cek lagi.' : 'NEXORA perlu izin lokasi untuk memeriksa fake GPS saat aplikasi dibuka. Izinkan lokasi, lalu cek lagi.'}</p><div className="glass-soft mt-4 p-3 text-left text-sm"><p><strong>Status:</strong> {locationGate.status}</p><p className="muted mt-1">{locationGate.message}</p>{locationGate.provider && <p className="muted mt-1">Provider: {locationGate.provider}{locationGate.fresh ? ' • lokasi segar' : ' • lokasi terakhir'}{typeof locationGate.age_seconds === 'number' ? ` • umur ${locationGate.age_seconds} detik` : ''}</p>}{Boolean(locationGate.mock_apps?.length) && <p className="muted mt-1">Aplikasi mock terdeteksi: {locationGate.mock_apps!.slice(0, 3).join(', ')}</p>}</div><div className="mt-4 grid gap-2"><button className="btn btn-primary w-full" disabled={locationChecking} onClick={recheckLocationGate}>{locationChecking ? 'Memeriksa…' : 'Cek lagi'}</button><button className="btn w-full" onClick={() => api.exitApp()}>Keluar</button></div></div></div>}
 
       {ringingAlarm && <div className="fixed inset-0 z-[60] grid place-items-center bg-black/80 p-4"><div className="glass w-full max-w-md p-6 text-center"><p className="text-sm font-bold uppercase tracking-wide text-[var(--accent-3)]">Alarm berbunyi</p><h2 className="mt-2 text-3xl font-black">{ringingAlarm.label}</h2><p className="muted mt-1">{ringingAlarm.time} • suara {ringingAlarm.sound}</p><p className="muted mt-3 text-sm">Alarm hanya bisa dimatikan dengan PIN. Tombol berhenti tidak aktif sebelum PIN benar.</p><input className="input mt-4 text-center text-2xl tracking-[.35em]" inputMode="numeric" type="password" value={alarmPin} onChange={(event) => setAlarmPin(event.target.value.replace(/\D/g, '').slice(0, 12))} placeholder="PIN" autoFocus />{alarmPinError && <p className="mt-2 text-sm text-[var(--error)]">{alarmPinError}</p>}<button className="btn btn-primary mt-4 w-full" disabled={alarmPin.length < 4} onClick={stopRingingAlarm}>Matikan dengan PIN</button></div></div>}
 

@@ -16,6 +16,7 @@ use std::time::Duration;
 use tauri::{AppHandle, Manager, State};
 use tokio::sync::Mutex as AsyncMutex;
 
+mod android_alarm;
 mod android_biometric;
 mod android_location;
 mod android_ocr;
@@ -566,6 +567,45 @@ fn provider_error_message(provider: &str, error: &NexoraError, used_cache: bool)
     }
 }
 
+fn cached_financial_news(state: &State<AppState>, cache_key: &str, max_age_seconds: Option<i64>) -> Option<nexora_core::news::FinancialNewsResult> {
+    let store = state.store.lock().ok()?;
+    let cache = store.cache_get(cache_key).ok()??;
+    if let Some(max_age) = max_age_seconds {
+        if cache_age_seconds(&cache.fetched_at).map(|age| age > max_age).unwrap_or(true) { return None; }
+    }
+    let mut value = serde_json::from_str::<nexora_core::news::FinancialNewsResult>(&cache.payload).ok()?;
+    value.from_cache = true;
+    value.source = format!("Cached GDELT data from {}", cache.fetched_at);
+    Some(value)
+}
+
+#[tauri::command]
+async fn financial_news(state: State<'_, AppState>, category: String, query: Option<String>, limit: Option<usize>) -> CmdResult<nexora_core::news::FinancialNewsResult> {
+    let category = nexora_core::news::normalize_category(&category);
+    let query_text = query.unwrap_or_default().trim().to_string();
+    let limit = limit.unwrap_or(25).clamp(1, 50);
+    let cache_key = format!("gdelt:finance:{category}:{}:{limit}", query_text.to_lowercase());
+    if let Some(cached) = cached_financial_news(&state, &cache_key, Some(900)) {
+        return Ok(cached);
+    }
+    match nexora_core::news::financial_news(&category, Some(&query_text), limit).await {
+        Ok(value) => {
+            if let Ok(mut store) = state.store.lock() {
+                let _ = store.cache_put(&cache_key, "gdelt", &serde_json::to_string(&value).unwrap_or_default());
+            }
+            Ok(value)
+        }
+        Err(error) => {
+            if let Some(mut cached) = cached_financial_news(&state, &cache_key, None) {
+                cached.errors.push(provider_error_message("GDELT", &error, true));
+                Ok(cached)
+            } else {
+                Err(provider_error_message("GDELT", &error, false))
+            }
+        }
+    }
+}
+
 #[tauri::command]
 async fn crypto_overview(state: State<'_, AppState>) -> CmdResult<CryptoOverview> {
     let symbols = {
@@ -868,6 +908,51 @@ fn verify_alarm_pin(state: State<AppState>, pin: String) -> CmdResult<bool> {
     state.store.lock().map_err(|e| e.to_string())?.verify_alarm_pin(&pin).map_err(|e| e.to_string())
 }
 
+fn parse_alarm_status(raw: String) -> CmdResult<serde_json::Value> {
+    Ok(serde_json::from_str(&raw).unwrap_or_else(|_| serde_json::json!({ "available": false, "exact_allowed": false, "notification_allowed": false, "full_screen_allowed": false, "scheduled_count": 0, "next_trigger_at": null, "message": raw.chars().take(500).collect::<String>() })))
+}
+
+fn sync_native_alarms_from_store(store: &Store) -> CmdResult<serde_json::Value> {
+    let alarms = store.list_alarms().map_err(|e| e.to_string())?;
+    let payload = serde_json::to_string(&alarms).map_err(|e| e.to_string())?;
+    parse_alarm_status(android_alarm::sync(&payload)?)
+}
+
+#[tauri::command]
+fn sync_native_alarms(state: State<AppState>) -> CmdResult<serde_json::Value> {
+    let store = state.store.lock().map_err(|e| e.to_string())?;
+    sync_native_alarms_from_store(&store)
+}
+
+#[tauri::command]
+fn alarm_native_status() -> CmdResult<serde_json::Value> {
+    parse_alarm_status(android_alarm::status()?)
+}
+
+#[tauri::command]
+fn ringing_alarm() -> CmdResult<Option<AlarmItem>> {
+    let raw = android_alarm::ringing_alarm()?;
+    let value: serde_json::Value = serde_json::from_str(&raw).unwrap_or_else(|_| serde_json::json!({}));
+    if value.get("id").and_then(|id| id.as_str()).unwrap_or_default().is_empty() {
+        return Ok(None);
+    }
+    serde_json::from_value(value).map(Some).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn stop_native_alarm(state: State<AppState>) -> CmdResult<serde_json::Value> {
+    parse_alarm_status(android_alarm::stop_ringing()?)?;
+    let store = state.store.lock().map_err(|e| e.to_string())?;
+    sync_native_alarms_from_store(&store)
+}
+
+#[tauri::command]
+fn request_alarm_permissions(state: State<AppState>) -> CmdResult<serde_json::Value> {
+    parse_alarm_status(android_alarm::request_permissions()?)?;
+    let store = state.store.lock().map_err(|e| e.to_string())?;
+    sync_native_alarms_from_store(&store)
+}
+
 #[tauri::command]
 fn list_ai_providers(state: tauri::State<'_, AppState>) -> CmdResult<Vec<nexora_core::models::AiProvider>> { let store = state.store.lock().map_err(|err| err.to_string())?; store.list_ai_providers().map_err(|err| err.to_string()) }
 #[tauri::command]
@@ -1164,6 +1249,7 @@ pub fn run() {
                 let _ = std::fs::write(&panic_path, combined);
             }));
             let store = Store::open(data_dir.join("nexora.sqlite3")).map_err(|err| err.to_string())?;
+            let _ = sync_native_alarms_from_store(&store);
             app.manage(AppState { store: Mutex::new(store), ssh_sessions: AsyncMutex::new(HashMap::new()) });
             Ok(())
         })
@@ -1172,10 +1258,10 @@ pub fn run() {
             list_vps_servers, save_vps_server, delete_vps_server, vps_connection_history, vault_status, vault_setup, vault_unlock, vault_lock, biometric_status, biometric_enable, biometric_unlock, biometric_disable, save_vps_secret, delete_vps_secret,
             vps_test_connection, vps_metrics, vps_tool, list_ssh_snippets, save_ssh_snippet, delete_ssh_snippet, vps_cron_get, vps_cron_set, sftp_list, sftp_download, sftp_upload, ssh_open_session, ssh_send_input, ssh_poll_output, ssh_close_session, classify_command,
             local_device_info, local_roots_command, local_list_directory, local_create_directory, local_rename_entry, local_delete_entry, local_read_text, local_run_command,
-            list_watchlist, add_watchlist, update_watchlist, delete_watchlist, list_alerts, save_alert, delete_alert, crypto_overview, crypto_ticker, crypto_klines, crypto_indicators, crypto_trade_plan, crypto_position_size, crypto_ladder, list_trade_journal, save_trade_journal, delete_trade_journal, cve_refresh, export_encrypted_backup, list_encrypted_backups, import_encrypted_backup, network_diagnose, port_scan,
+            list_watchlist, add_watchlist, update_watchlist, delete_watchlist, list_alerts, save_alert, delete_alert, financial_news, crypto_overview, crypto_ticker, crypto_klines, crypto_indicators, crypto_trade_plan, crypto_position_size, crypto_ladder, list_trade_journal, save_trade_journal, delete_trade_journal, cve_refresh, export_encrypted_backup, list_encrypted_backups, import_encrypted_backup, network_diagnose, port_scan,
             earthquake_refresh, list_earthquakes, earthquake_distance, weather_fetch,
             list_world_clocks, save_world_clock, delete_world_clock, convert_time,
-            list_events, save_event, delete_event, list_notes, save_note, delete_note, list_tasks, save_task, delete_task, list_alarms, save_alarm, delete_alarm, mark_alarm_fired, set_alarm_pin, alarm_pin_set, verify_alarm_pin, exit_app, last_panic_log, clear_panic_log, last_android_crash_log, clear_android_crash_log, last_android_exit_log, clear_android_exit_log, location_integrity, extract_document_text, save_alarm_sound, list_alarm_sounds, get_alarm_sound_data, list_ai_providers, save_ai_provider, delete_ai_provider, ai_chat,
+            list_events, save_event, delete_event, list_notes, save_note, delete_note, list_tasks, save_task, delete_task, list_alarms, save_alarm, delete_alarm, mark_alarm_fired, set_alarm_pin, alarm_pin_set, verify_alarm_pin, sync_native_alarms, alarm_native_status, ringing_alarm, stop_native_alarm, request_alarm_permissions, exit_app, last_panic_log, clear_panic_log, last_android_crash_log, clear_android_crash_log, last_android_exit_log, clear_android_exit_log, location_integrity, extract_document_text, save_alarm_sound, list_alarm_sounds, get_alarm_sound_data, list_ai_providers, save_ai_provider, delete_ai_provider, ai_chat,
             list_notifications, create_notification, mark_notification_read, clear_notifications
         ])
         .run(tauri::generate_context!())

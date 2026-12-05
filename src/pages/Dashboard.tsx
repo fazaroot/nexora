@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Bell, Bitcoin, CalendarDays, CheckSquare, Clock3, NotebookPen, RefreshCw, Server, Settings, Waves, Wrench } from 'lucide-react';
+import { Bell, Bitcoin, CalendarDays, CheckSquare, Clock3, Newspaper, NotebookPen, RefreshCw, Server, Settings, Waves, Wrench } from 'lucide-react';
 import { api } from '../lib/api';
 import type { CalendarEvent, CryptoOverview, EarthquakeRecord, NotificationItem, PageId, TaskItem, VpsServer } from '../lib/types';
 import { formatDateTime, formatNumber, formatUsd, timeAgo } from '../lib/utils';
@@ -8,6 +8,7 @@ import { Card, ErrorBox, Loading, SectionTitle, StatusPill } from '../components
 const modules: { id: PageId; label: string; desc: string; icon: typeof Server }[] = [
   { id: 'vps', label: 'Saku VPS', desc: 'SSH, HP ini, terminal', icon: Server },
   { id: 'crypto', label: 'Crypto', desc: 'Harga & watchlist', icon: Bitcoin },
+  { id: 'news', label: 'Berita', desc: 'Finansial global', icon: Newspaper },
   { id: 'gempa', label: 'Gempa', desc: 'Info BMKG', icon: Waves },
   { id: 'calendar', label: 'Kalender', desc: 'Jadwal & reminder', icon: CalendarDays },
   { id: 'notes', label: 'Catatan', desc: 'Notes lokal', icon: NotebookPen },
