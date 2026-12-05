@@ -2,14 +2,15 @@ import { useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import jsQR from 'jsqr';
 import { api } from '../lib/api';
-import type { DocumentExtractResult, LocationIntegrityResult, NetworkDiagnosticResult, PortScanResult } from '../lib/types';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
+import type { DocumentExtractResult, LanDiscoveryResult, LocationIntegrityResult, NetworkDiagnosticResult, PortScanResult, SpeedTestResult, TcpPingResult, WifiAnalysisResult } from '../lib/types';
 import { Card, ErrorBox, Field, SectionTitle, StatusPill, SuccessBox } from '../components/ui';
 import { bytesLabel } from '../lib/utils';
 
-type ToolId = 'converter' | 'calculator' | 'password' | 'json' | 'base64' | 'timestamp' | 'text' | 'network' | 'netdiag' | 'portscan' | 'fakegps' | 'qr' | 'ocr' | 'file';
+type ToolId = 'converter' | 'calculator' | 'password' | 'json' | 'base64' | 'timestamp' | 'text' | 'network' | 'wifi' | 'lan' | 'speedtest' | 'ping' | 'netdiag' | 'portscan' | 'fakegps' | 'qr' | 'ocr' | 'file';
 
 const tools: { id: ToolId; label: string }[] = [
-  { id: 'converter', label: 'Unit Converter' }, { id: 'calculator', label: 'Calculator' }, { id: 'password', label: 'Password Generator' }, { id: 'json', label: 'JSON Formatter' }, { id: 'base64', label: 'Base64' }, { id: 'timestamp', label: 'Timestamp' }, { id: 'text', label: 'Text Tools' }, { id: 'network', label: 'Network Info' }, { id: 'netdiag', label: 'Network Diagnostic' }, { id: 'portscan', label: 'Port Scan' }, { id: 'fakegps', label: 'Anti Fake GPS' }, { id: 'qr', label: 'QR Tools' }, { id: 'ocr', label: 'OCR & Dokumen' }, { id: 'file', label: 'File Info' },
+  { id: 'converter', label: 'Unit Converter' }, { id: 'calculator', label: 'Calculator' }, { id: 'password', label: 'Password Generator' }, { id: 'json', label: 'JSON Formatter' }, { id: 'base64', label: 'Base64' }, { id: 'timestamp', label: 'Timestamp' }, { id: 'text', label: 'Text Tools' }, { id: 'network', label: 'Network Info' }, { id: 'wifi', label: 'WiFi Analyzer' }, { id: 'lan', label: 'LAN Discovery' }, { id: 'speedtest', label: 'Speed Test' }, { id: 'ping', label: 'Ping TCP' }, { id: 'netdiag', label: 'Network Diagnostic' }, { id: 'portscan', label: 'Port Scan' }, { id: 'fakegps', label: 'Anti Fake GPS' }, { id: 'qr', label: 'QR Tools' }, { id: 'ocr', label: 'OCR & Dokumen' }, { id: 'file', label: 'File Info' },
 ];
 
 export function UtilitiesPage() {
@@ -28,6 +29,10 @@ export function UtilitiesPage() {
       {tool === 'timestamp' && <TimestampTool />}
       {tool === 'text' && <TextTools />}
       {tool === 'network' && <NetworkInfo />}
+      {tool === 'wifi' && <WifiAnalyzer />}
+      {tool === 'lan' && <LanDiscovery />}
+      {tool === 'speedtest' && <SpeedTest />}
+      {tool === 'ping' && <TcpPing />}
       {tool === 'netdiag' && <NetworkDiagnostic />}
       {tool === 'portscan' && <PortScan />}
       {tool === 'fakegps' && <AntiFakeGps />}
@@ -148,6 +153,56 @@ function PortScan() {
   const [loading, setLoading] = useState(false);
   const run = async () => { setLoading(true); try { setError(''); setResult(await api.portScan(host, ports)); } catch (err) { setError(String(err)); } finally { setLoading(false); } };
   return <Card><SectionTitle title="Port Scan gaya nmap" subtitle="TCP connect scan dari Rust dengan service guess dan banner singkat. Binary nmap tidak dibundel karena batas eksekusi Android non-root; gunakan hanya pada host milikmu atau yang memberi izin." />{error && <ErrorBox message={error} />}<div className="grid gap-3 md:grid-cols-[1fr_1fr_auto]"><Field label="Host / IP"><input className="input" value={host} onChange={(e) => setHost(e.target.value)} placeholder="192.168.1.1 atau example.com" /></Field><Field label="Port: common / 22,80,443 / 8000-8010"><input className="input" value={ports} onChange={(e) => setPorts(e.target.value)} /></Field><div className="flex items-end"><button className="btn btn-primary" disabled={loading} onClick={run}>{loading ? 'Scan…' : 'Scan'}</button></div></div>{result && <div className="mt-4 space-y-3"><div className="grid gap-3 md:grid-cols-3"><Metric label="Host" value={result.host} /><Metric label="IP" value={result.ip} /><Metric label="Port terbuka" value={String(result.open_count)} /></div><div className="space-y-2">{result.ports.map((item) => <div key={item.port} className="glass-soft flex min-w-0 flex-wrap items-center justify-between gap-2 p-3"><span className="min-w-0"><strong>{item.port}/{item.service}</strong><span className="muted block break-words text-xs [overflow-wrap:anywhere]">{item.banner ?? 'banner tidak tersedia'}</span></span><span className={`chip ${item.state === 'open' ? '!text-[var(--success)]' : ''}`}>{item.state}{item.latency_ms !== null ? ` • ${item.latency_ms} ms` : ''}</span></div>)}</div><p className="muted break-words text-sm [overflow-wrap:anywhere]">{result.note} Dicek {new Date(result.scanned_at).toLocaleString('id-ID')}.</p></div>}</Card>;
+}
+
+function WifiAnalyzer() {
+  const [result, setResult] = useState<WifiAnalysisResult | null>(null);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [page, setPage] = useState(0);
+  const pageSize = 5;
+  const networks = result?.networks ?? [];
+  const pageCount = Math.max(1, Math.ceil(networks.length / pageSize));
+  const safePage = Math.min(page, pageCount - 1);
+  const visibleNetworks = networks.slice(safePage * pageSize, safePage * pageSize + pageSize);
+  const run = async () => { setLoading(true); setPage(0); try { setError(''); setResult(await api.wifiAnalyze()); } catch (err) { setError(String(err)); } finally { setLoading(false); } };
+  const current = result?.current;
+  return <Card><SectionTitle title="WiFi Analyzer" subtitle="Scan jaringan WiFi sekitar, detail koneksi saat ini, sinyal/channel, dan rekomendasi channel longgar. Android membatasi scan WiFi dan butuh izin lokasi untuk SSID/scan." />{error && <ErrorBox message={error} />}<button className="btn btn-primary" disabled={loading} onClick={run}>{loading ? 'Scan WiFi…' : 'Scan WiFi'}</button>{result && <div className="mt-4 space-y-4"><div className="glass-soft p-3"><p className="faint text-xs font-bold uppercase">Status</p><p className="mt-1 break-words [overflow-wrap:anywhere]">{result.message}</p><div className="mt-2 flex flex-wrap gap-2"><StatusPill tone={result.wifi_enabled ? 'success' : 'warning'}>{result.wifi_enabled ? 'WiFi nyala' : 'WiFi mati'}</StatusPill><StatusPill tone={result.permission_granted ? 'success' : 'warning'}>{result.permission_granted ? 'Izin lokasi OK' : 'Izin lokasi belum'}</StatusPill>{result.scan_throttled && <StatusPill tone="warning">Scan dibatasi Android</StatusPill>}</div></div>{current && <div className="grid gap-3 md:grid-cols-2"><Metric label="SSID terhubung" value={current.ssid ?? 'Tidak terbaca'} /><Metric label="BSSID" value={current.bssid ?? '—'} /><Metric label="Sinyal" value={current.rssi !== null ? `${current.rssi} dBm • ${current.signal_percent ?? '—'}%` : '—'} /><Metric label="Channel" value={current.channel !== null ? `${current.band ?? ''} ch ${current.channel} • ${current.frequency_mhz ?? '—'} MHz` : '—'} /><Metric label="Link speed" value={current.link_speed_mbps !== null ? `${current.link_speed_mbps} Mbps` : '—'} /><Metric label="IP / Gateway" value={`${current.ip_address ?? '—'} / ${current.gateway ?? '—'}`} /><Metric label="DNS" value={current.dns_servers.join(', ') || '—'} /><Metric label="Netmask" value={current.netmask ?? '—'} /></div>}<div className="glass-soft p-3"><p className="faint text-xs font-bold uppercase">Rekomendasi channel</p><div className="mt-2 space-y-1">{result.recommendations.map((item) => <p key={item} className="break-words text-sm [overflow-wrap:anywhere]">{item}</p>)}</div><div className="mt-3 flex flex-wrap gap-2">{result.channel_scores.map((item) => <span key={`${item.band}-${item.channel}`} className="chip">{item.band} ch {item.channel}: skor {item.score.toFixed(1)} • {item.network_count} AP</span>)}</div></div><div className="space-y-2">{visibleNetworks.map((item) => <div key={`${item.bssid}-${item.frequency_mhz}`} className="glass-soft p-3"><div className="flex min-w-0 flex-wrap items-start justify-between gap-2"><span className="min-w-0"><strong className="break-words [overflow-wrap:anywhere]">{item.ssid || '(SSID tersembunyi)'}</strong><span className="muted block break-words text-xs [overflow-wrap:anywhere]">{item.bssid} • {item.band ?? 'band ?'} ch {item.channel ?? '?'} • {item.frequency_mhz} MHz • {item.channel_width} • {item.security}</span></span><span className="chip">{item.rssi} dBm • {item.signal_percent}%</span></div><div className="mt-2 h-2 overflow-hidden rounded-full bg-[rgba(255,255,255,.08)]"><div className="h-full rounded-full" style={{ width: `${item.signal_percent}%`, background: 'var(--accent)' }} /></div><p className="faint mt-2 break-words text-xs [overflow-wrap:anywhere]">Umur scan {item.age_seconds} dtk • {item.capabilities}</p></div>)}{!networks.length && <p className="muted text-sm">Belum ada jaringan WiFi terbaca.</p>}</div>{networks.length > 0 && <div className="flex items-center justify-between gap-3"><button className="btn" disabled={safePage <= 0} onClick={() => setPage(Math.max(0, safePage - 1))}><ChevronLeft size={16} /> Previous</button><span className="muted text-sm font-bold">Halaman {safePage + 1} / {pageCount} • {safePage * pageSize + 1}-{Math.min(networks.length, safePage * pageSize + pageSize)} dari {networks.length}</span><button className="btn" disabled={safePage >= pageCount - 1} onClick={() => setPage(Math.min(pageCount - 1, safePage + 1))}>Next <ChevronRight size={16} /></button></div>}</div>}</Card>;
+}
+
+function LanDiscovery() {
+  const [subnet, setSubnet] = useState('');
+  const [result, setResult] = useState<LanDiscoveryResult | null>(null);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [page, setPage] = useState(0);
+  const pageSize = 5;
+  const devices = result?.devices ?? [];
+  const pageCount = Math.max(1, Math.ceil(devices.length / pageSize));
+  const safePage = Math.min(page, pageCount - 1);
+  const visibleDevices = devices.slice(safePage * pageSize, safePage * pageSize + pageSize);
+  const run = async () => { setLoading(true); setPage(0); try { setError(''); setResult(await api.lanDiscovery(subnet)); } catch (err) { setError(String(err)); } finally { setLoading(false); } };
+  return <Card><SectionTitle title="LAN Discovery" subtitle="Scan subnet privat /24 dengan TCP connect ke port umum untuk menemukan perangkat yang merespons. Perangkat tanpa port TCP umum terbuka bisa tidak muncul; gunakan hanya pada LAN milikmu." />{error && <ErrorBox message={error} />}<div className="grid gap-3 md:grid-cols-[1fr_auto]"><Field label="Subnet privat (kosong = otomatis)"><input className="input" value={subnet} onChange={(e) => setSubnet(e.target.value)} placeholder="192.168.1.0/24" /></Field><div className="flex items-end"><button className="btn btn-primary" disabled={loading} onClick={run}>{loading ? 'Scan LAN…' : 'Scan LAN'}</button></div></div>{result && <div className="mt-4 space-y-3"><div className="grid gap-3 md:grid-cols-3"><Metric label="Subnet" value={result.subnet} /><Metric label="IP lokal" value={result.local_ip ?? '—'} /><Metric label="Perangkat" value={String(result.devices.length)} /></div><div className="space-y-2">{visibleDevices.map((item) => <div key={item.ip} className="glass-soft p-3"><div className="flex min-w-0 flex-wrap items-start justify-between gap-2"><span className="min-w-0"><strong>{item.ip}</strong><span className="muted block text-xs">{item.label}{item.latency_ms !== null ? ` • ${item.latency_ms} ms` : ''}</span></span><span className="chip">{item.open_ports.length} port</span></div><div className="mt-2 flex flex-wrap gap-2">{item.open_ports.map((port) => <span key={port.port} className="chip">{port.port}/{port.service}</span>)}</div></div>)}{!devices.length && <p className="muted text-sm">Tidak ada perangkat dengan port TCP umum terbuka yang merespons.</p>}</div>{devices.length > 0 && <div className="flex items-center justify-between gap-3"><button className="btn" disabled={safePage <= 0} onClick={() => setPage(Math.max(0, safePage - 1))}><ChevronLeft size={16} /> Previous</button><span className="muted text-sm font-bold">Halaman {safePage + 1} / {pageCount} • {safePage * pageSize + 1}-{Math.min(devices.length, safePage * pageSize + pageSize)} dari {devices.length}</span><button className="btn" disabled={safePage >= pageCount - 1} onClick={() => setPage(Math.min(pageCount - 1, safePage + 1))}>Next <ChevronRight size={16} /></button></div>}<p className="muted break-words text-sm [overflow-wrap:anywhere]">{result.note} Gateway dugaan: {result.gateway_hint ?? '—'}. Dicek {new Date(result.scanned_at).toLocaleString('id-ID')}.</p></div>}</Card>;
+}
+
+function SpeedTest() {
+  const [result, setResult] = useState<SpeedTestResult | null>(null);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+  const run = async () => { setLoading(true); try { setError(''); setResult(await api.speedTest()); } catch (err) { setError(String(err)); } finally { setLoading(false); } };
+  const fmt = (value: number | null, suffix = 'Mbps') => value === null ? '—' : `${value.toFixed(2)} ${suffix}`;
+  return <Card><SectionTitle title="Speed Test" subtitle="Download/upload memakai endpoint pengukuran Cloudflare. Tes memakai sekitar 25 MB download dan 5 MB upload, jadi hati-hati di data metered." />{error && <ErrorBox message={error} />}<button className="btn btn-primary" disabled={loading} onClick={run}>{loading ? 'Menguji…' : 'Mulai Speed Test'}</button>{result && <div className="mt-4 grid gap-3 md:grid-cols-2"><Metric label="Download" value={fmt(result.download_mbps)} /><Metric label="Upload" value={fmt(result.upload_mbps)} /><Metric label="Latency" value={fmt(result.latency_ms, 'ms')} /><Metric label="Jitter" value={fmt(result.jitter_ms, 'ms')} /><Metric label="Data download" value={bytesLabel(result.download_bytes)} /><Metric label="Data upload" value={bytesLabel(result.upload_bytes)} /><div className="glass-soft p-3 md:col-span-2"><p className="faint text-xs font-bold uppercase">Server</p><p className="mt-1 break-words [overflow-wrap:anywhere]">{result.server} • {result.message}</p><p className="faint mt-1 text-xs">Dicek {new Date(result.checked_at).toLocaleString('id-ID')}</p></div></div>}</Card>;
+}
+
+function TcpPing() {
+  const [host, setHost] = useState('1.1.1.1');
+  const [port, setPort] = useState('443');
+  const [count, setCount] = useState('5');
+  const [result, setResult] = useState<TcpPingResult | null>(null);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+  const run = async () => { setLoading(true); try { setError(''); setResult(await api.tcpPing(host, Number(port), Number(count))); } catch (err) { setError(String(err)); } finally { setLoading(false); } };
+  return <Card><SectionTitle title="Ping TCP" subtitle="Latency dari TCP connect berulang. Ini bukan ICMP ping, jadi port tujuan harus terbuka agar latency terbaca." />{error && <ErrorBox message={error} />}<div className="grid gap-3 md:grid-cols-[1fr_140px_140px_auto]"><Field label="Host / IP"><input className="input" value={host} onChange={(e) => setHost(e.target.value)} placeholder="1.1.1.1 atau 192.168.1.1" /></Field><Field label="Port"><input className="input" type="number" value={port} onChange={(e) => setPort(e.target.value)} /></Field><Field label="Jumlah"><input className="input" type="number" min={1} max={10} value={count} onChange={(e) => setCount(e.target.value)} /></Field><div className="flex items-end"><button className="btn btn-primary" disabled={loading} onClick={run}>{loading ? 'Ping…' : 'Ping'}</button></div></div>{result && <div className="mt-4 grid gap-3 md:grid-cols-2"><Metric label="Target" value={`${result.host}:${result.port} (${result.ip})`} /><Metric label="Berhasil" value={`${result.successes}/${result.attempts} • loss ${result.loss_percent.toFixed(1)}%`} /><Metric label="Min / Avg / Max" value={`${result.min_ms ?? '—'} / ${result.avg_ms !== null ? result.avg_ms.toFixed(1) : '—'} / ${result.max_ms ?? '—'} ms`} /><Metric label="Jitter" value={result.jitter_ms !== null ? `${result.jitter_ms.toFixed(1)} ms` : '—'} /><div className="glass-soft p-3 md:col-span-2"><p className="faint text-xs font-bold uppercase">Sampel</p><p className="mt-1 break-words [overflow-wrap:anywhere]">{result.samples_ms.length ? result.samples_ms.map((item) => `${item} ms`).join(', ') : 'Tidak ada sampel berhasil'} • {result.message}</p></div></div>}</Card>;
 }
 
 function AntiFakeGps() {

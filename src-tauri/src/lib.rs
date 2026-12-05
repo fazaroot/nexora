@@ -20,6 +20,7 @@ mod android_alarm;
 mod android_biometric;
 mod android_location;
 mod android_ocr;
+mod android_wifi;
 
 struct AppState {
     store: Mutex<Store>,
@@ -776,6 +777,27 @@ async fn port_scan(host: String, ports: String) -> CmdResult<netdiag::PortScanRe
 }
 
 #[tauri::command]
+fn wifi_analyze() -> CmdResult<serde_json::Value> {
+    let raw = android_wifi::analyze()?;
+    serde_json::from_str(&raw).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn tcp_ping(host: String, port: u16, count: usize) -> CmdResult<netdiag::TcpPingResult> {
+    netdiag::tcp_ping(&host, port, count).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn lan_discovery(subnet: Option<String>) -> CmdResult<netdiag::LanDiscoveryResult> {
+    netdiag::lan_discovery(subnet).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn speed_test() -> CmdResult<netdiag::SpeedTestResult> {
+    netdiag::speed_test().await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn earthquake_refresh(state: State<'_, AppState>) -> CmdResult<EarthquakeRefresh> {
     let (records, raw, errors) = earthquake::fetch_all_bmkg().await.map_err(|e| e.to_string())?;
     let (inserted, notifications_created, stored) = {
@@ -1258,7 +1280,7 @@ pub fn run() {
             list_vps_servers, save_vps_server, delete_vps_server, vps_connection_history, vault_status, vault_setup, vault_unlock, vault_lock, biometric_status, biometric_enable, biometric_unlock, biometric_disable, save_vps_secret, delete_vps_secret,
             vps_test_connection, vps_metrics, vps_tool, list_ssh_snippets, save_ssh_snippet, delete_ssh_snippet, vps_cron_get, vps_cron_set, sftp_list, sftp_download, sftp_upload, ssh_open_session, ssh_send_input, ssh_poll_output, ssh_close_session, classify_command,
             local_device_info, local_roots_command, local_list_directory, local_create_directory, local_rename_entry, local_delete_entry, local_read_text, local_run_command,
-            list_watchlist, add_watchlist, update_watchlist, delete_watchlist, list_alerts, save_alert, delete_alert, financial_news, crypto_overview, crypto_ticker, crypto_klines, crypto_indicators, crypto_trade_plan, crypto_position_size, crypto_ladder, list_trade_journal, save_trade_journal, delete_trade_journal, cve_refresh, export_encrypted_backup, list_encrypted_backups, import_encrypted_backup, network_diagnose, port_scan,
+            list_watchlist, add_watchlist, update_watchlist, delete_watchlist, list_alerts, save_alert, delete_alert, financial_news, crypto_overview, crypto_ticker, crypto_klines, crypto_indicators, crypto_trade_plan, crypto_position_size, crypto_ladder, list_trade_journal, save_trade_journal, delete_trade_journal, cve_refresh, export_encrypted_backup, list_encrypted_backups, import_encrypted_backup, network_diagnose, port_scan, wifi_analyze, tcp_ping, lan_discovery, speed_test,
             earthquake_refresh, list_earthquakes, earthquake_distance, weather_fetch,
             list_world_clocks, save_world_clock, delete_world_clock, convert_time,
             list_events, save_event, delete_event, list_notes, save_note, delete_note, list_tasks, save_task, delete_task, list_alarms, save_alarm, delete_alarm, mark_alarm_fired, set_alarm_pin, alarm_pin_set, verify_alarm_pin, sync_native_alarms, alarm_native_status, ringing_alarm, stop_native_alarm, request_alarm_permissions, exit_app, last_panic_log, clear_panic_log, last_android_crash_log, clear_android_crash_log, last_android_exit_log, clear_android_exit_log, location_integrity, extract_document_text, save_alarm_sound, list_alarm_sounds, get_alarm_sound_data, list_ai_providers, save_ai_provider, delete_ai_provider, ai_chat,

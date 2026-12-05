@@ -48,6 +48,55 @@ pub struct NetworkDiagnosticResult {
     pub checked_at: String,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct TcpPingResult {
+    pub host: String,
+    pub ip: String,
+    pub port: u16,
+    pub attempts: usize,
+    pub successes: usize,
+    pub loss_percent: f64,
+    pub min_ms: Option<u128>,
+    pub avg_ms: Option<f64>,
+    pub max_ms: Option<u128>,
+    pub jitter_ms: Option<f64>,
+    pub samples_ms: Vec<u128>,
+    pub message: String,
+    pub checked_at: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LanDevice {
+    pub ip: String,
+    pub label: String,
+    pub open_ports: Vec<PortScanPort>,
+    pub latency_ms: Option<u128>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LanDiscoveryResult {
+    pub subnet: String,
+    pub local_ip: Option<String>,
+    pub gateway_hint: Option<String>,
+    pub devices: Vec<LanDevice>,
+    pub scanned_hosts: usize,
+    pub note: String,
+    pub scanned_at: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SpeedTestResult {
+    pub download_mbps: Option<f64>,
+    pub upload_mbps: Option<f64>,
+    pub latency_ms: Option<f64>,
+    pub jitter_ms: Option<f64>,
+    pub download_bytes: u64,
+    pub upload_bytes: u64,
+    pub server: String,
+    pub message: String,
+    pub checked_at: String,
+}
+
 #[derive(Debug, Clone)]
 struct CertificateInfo {
     not_before: String,
@@ -346,6 +395,212 @@ pub async fn diagnose(host: &str, port: u16) -> Result<NetworkDiagnosticResult> 
     })
 }
 
+fn resolve_first_ip(host: &str) -> Result<std::net::IpAddr> {
+    let host = normalize_host(host)?;
+    format!("{host}:80")
+        .to_socket_addrs()
+        .map_err(|err| NexoraError::Network(format!("DNS lookup failed for {host}: {err}")))?
+        .next()
+        .map(|addr| addr.ip())
+        .ok_or_else(|| NexoraError::Network(format!("DNS lookup returned no address for {host}")))
+}
+
+pub async fn tcp_ping(host: &str, port: u16, count: usize) -> Result<TcpPingResult> {
+    let host = normalize_host(host)?;
+    let port = if port == 0 { 443 } else { port };
+    let attempts = count.clamp(1, 10);
+    let ip = resolve_first_ip(&host)?;
+    let mut samples = Vec::new();
+    for index in 0..attempts {
+        let started = Instant::now();
+        if let Ok(Ok(_stream)) = tokio::time::timeout(Duration::from_secs(2), tokio::net::TcpStream::connect((ip, port))).await {
+            samples.push(started.elapsed().as_millis());
+        }
+        if index + 1 < attempts {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    }
+    let successes = samples.len();
+    let loss_percent = if attempts == 0 { 100.0 } else { ((attempts - successes) as f64 / attempts as f64) * 100.0 };
+    let min_ms = samples.iter().min().copied();
+    let max_ms = samples.iter().max().copied();
+    let avg_ms = if samples.is_empty() { None } else { Some(samples.iter().sum::<u128>() as f64 / samples.len() as f64) };
+    let jitter_ms = if samples.len() < 2 {
+        None
+    } else {
+        let diffs: Vec<f64> = samples.windows(2).map(|pair| (pair[1] as f64 - pair[0] as f64).abs()).collect();
+        Some(diffs.iter().sum::<f64>() / diffs.len() as f64)
+    };
+    let message = if successes == 0 {
+        format!("Tidak ada koneksi TCP ke {host}:{port} yang berhasil. Ini latency TCP connect, bukan ICMP ping.")
+    } else {
+        format!("{successes}/{attempts} koneksi TCP berhasil. Ini latency TCP connect, bukan ICMP ping.")
+    };
+    Ok(TcpPingResult {
+        host,
+        ip: ip.to_string(),
+        port,
+        attempts,
+        successes,
+        loss_percent,
+        min_ms,
+        avg_ms,
+        max_ms,
+        jitter_ms,
+        samples_ms: samples,
+        message,
+        checked_at: Utc::now().to_rfc3339(),
+    })
+}
+
+fn local_ipv4() -> Option<std::net::Ipv4Addr> {
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("8.8.8.8:80").ok()?;
+    match socket.local_addr().ok()?.ip() {
+        std::net::IpAddr::V4(ip) => Some(ip),
+        _ => None,
+    }
+}
+
+fn is_private_ipv4(ip: std::net::Ipv4Addr) -> bool {
+    ip.is_private() || ip.octets()[0] == 100 && (64..=127).contains(&ip.octets()[1])
+}
+
+fn parse_subnet_base(input: Option<&str>, local: Option<std::net::Ipv4Addr>) -> Result<([u8; 3], String, Option<String>)> {
+    let raw = input.map(|value| value.trim()).filter(|value| !value.is_empty());
+    let ip = if let Some(value) = raw {
+        let candidate = value.split('/').next().unwrap_or_default().trim();
+        candidate.parse::<std::net::Ipv4Addr>().map_err(|_| NexoraError::Validation("subnet harus IPv4 privat, contoh 192.168.1.0/24".to_string()))?
+    } else {
+        local.ok_or_else(|| NexoraError::Validation("IP lokal tidak terbaca; isi subnet privat manual, contoh 192.168.1.0/24".to_string()))?
+    };
+    if !is_private_ipv4(ip) {
+        return Err(NexoraError::Validation("LAN Discovery hanya untuk subnet privat milikmu".to_string()));
+    }
+    let octets = ip.octets();
+    Ok(([octets[0], octets[1], octets[2]], format!("{}.{}.{}.0/24", octets[0], octets[1], octets[2]), local.map(|value| value.to_string())))
+}
+
+async fn scan_lan_port(ip: std::net::Ipv4Addr, port: u16) -> Option<PortScanPort> {
+    let started = Instant::now();
+    match tokio::time::timeout(Duration::from_millis(220), tokio::net::TcpStream::connect((ip, port))).await {
+        Ok(Ok(_stream)) => Some(PortScanPort { port, state: "open".to_string(), service: service_name(port).to_string(), latency_ms: Some(started.elapsed().as_millis()), banner: None }),
+        _ => None,
+    }
+}
+
+async fn scan_lan_host(ip: std::net::Ipv4Addr, local: Option<std::net::Ipv4Addr>) -> Option<LanDevice> {
+    let ports = [80u16, 443, 22, 53, 8080, 8443, 8000, 5000];
+    let mut open_ports = Vec::new();
+    for port in ports {
+        if let Some(result) = scan_lan_port(ip, port).await {
+            open_ports.push(result);
+        }
+    }
+    if open_ports.is_empty() {
+        return None;
+    }
+    let latency_ms = open_ports.iter().filter_map(|item| item.latency_ms).min();
+    let label = if Some(ip) == local {
+        "HP ini".to_string()
+    } else if ip.octets()[3] == 1 {
+        "Gateway/router (dugaan)".to_string()
+    } else {
+        "Perangkat LAN".to_string()
+    };
+    Some(LanDevice { ip: ip.to_string(), label, open_ports, latency_ms })
+}
+
+pub async fn lan_discovery(subnet: Option<String>) -> Result<LanDiscoveryResult> {
+    let local = local_ipv4();
+    let (base, subnet_label, local_ip) = parse_subnet_base(subnet.as_deref(), local)?;
+    let mut devices = Vec::new();
+    let hosts: Vec<std::net::Ipv4Addr> = (1u8..=254).map(|last| std::net::Ipv4Addr::new(base[0], base[1], base[2], last)).collect();
+    for chunk in hosts.chunks(64) {
+        let mut join_set = tokio::task::JoinSet::new();
+        for ip in chunk.iter().copied() {
+            join_set.spawn(scan_lan_host(ip, local));
+        }
+        while let Some(result) = join_set.join_next().await {
+            if let Ok(Some(device)) = result {
+                devices.push(device);
+            }
+        }
+    }
+    devices.sort_by_key(|device| device.ip.rsplit('.').next().and_then(|value| value.parse::<u8>().ok()).unwrap_or(0));
+    Ok(LanDiscoveryResult {
+        subnet: subnet_label,
+        local_ip,
+        gateway_hint: Some(format!("{}.{}.{}.1", base[0], base[1], base[2])),
+        devices,
+        scanned_hosts: 254,
+        note: "Discovery memakai TCP connect ke port umum. Perangkat tanpa port TCP umum terbuka bisa tidak muncul; gunakan hanya pada LAN milikmu.".to_string(),
+        scanned_at: Utc::now().to_rfc3339(),
+    })
+}
+
+fn mbps(bytes: u64, elapsed: Duration) -> Option<f64> {
+    let seconds = elapsed.as_secs_f64();
+    if seconds <= 0.0 || bytes == 0 { None } else { Some((bytes as f64 * 8.0) / seconds / 1_000_000.0) }
+}
+
+pub async fn speed_test() -> Result<SpeedTestResult> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(25))
+        .user_agent("NEXORA/0.1.16 speed test")
+        .build()?;
+    let server = "speed.cloudflare.com".to_string();
+    let mut latency_samples = Vec::new();
+    for _ in 0..5 {
+        let started = Instant::now();
+        if let Ok(response) = client.get("https://speed.cloudflare.com/__down?bytes=0").send().await {
+            if response.status().is_success() {
+                let _ = response.bytes().await;
+                latency_samples.push(started.elapsed().as_secs_f64() * 1000.0);
+            }
+        }
+    }
+    latency_samples.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let latency_ms = if latency_samples.is_empty() { None } else { Some(latency_samples[latency_samples.len() / 2]) };
+    let jitter_ms = if latency_samples.len() < 2 {
+        None
+    } else {
+        let diffs: Vec<f64> = latency_samples.windows(2).map(|pair| (pair[1] - pair[0]).abs()).collect();
+        Some(diffs.iter().sum::<f64>() / diffs.len() as f64)
+    };
+
+    let download_started = Instant::now();
+    let download_response = client.get("https://speed.cloudflare.com/__down?bytes=25000000").send().await?;
+    if !download_response.status().is_success() {
+        return Err(NexoraError::Network(format!("Cloudflare download speed test HTTP {}", download_response.status().as_u16())));
+    }
+    let download_body = download_response.bytes().await?;
+    let download_bytes = download_body.len() as u64;
+    let download_mbps = mbps(download_bytes, download_started.elapsed());
+
+    let upload_payload = vec![7u8; 5_000_000];
+    let upload_started = Instant::now();
+    let upload_response = client.post("https://speed.cloudflare.com/__up?bytes=5000000").header(reqwest::header::CONTENT_TYPE, "application/octet-stream").body(upload_payload).send().await?;
+    if !upload_response.status().is_success() {
+        return Err(NexoraError::Network(format!("Cloudflare upload speed test HTTP {}", upload_response.status().as_u16())));
+    }
+    let _ = upload_response.bytes().await;
+    let upload_bytes = 5_000_000u64;
+    let upload_mbps = mbps(upload_bytes, upload_started.elapsed());
+
+    Ok(SpeedTestResult {
+        download_mbps,
+        upload_mbps,
+        latency_ms,
+        jitter_ms,
+        download_bytes,
+        upload_bytes,
+        server,
+        message: "Speed test memakai endpoint pengukuran Cloudflare (__down/__up). Tes ini memakai sekitar 25 MB download dan 5 MB upload.".to_string(),
+        checked_at: Utc::now().to_rfc3339(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -371,6 +626,15 @@ mod tests {
         assert_eq!(parse_ports("8000-8002").unwrap(), vec![8000, 8001, 8002]);
         assert!(parse_ports("0").is_err());
         assert_eq!(service_name(443), "https");
+    }
+
+    #[test]
+    fn parses_private_lan_subnet_and_speed_math() {
+        let (base, subnet, _) = parse_subnet_base(Some("192.168.1.0/24"), None).unwrap();
+        assert_eq!(base, [192, 168, 1]);
+        assert_eq!(subnet, "192.168.1.0/24");
+        assert!(parse_subnet_base(Some("8.8.8.0/24"), None).is_err());
+        assert_eq!(mbps(1_000_000, Duration::from_secs(1)).unwrap(), 8.0);
     }
 
     #[test]

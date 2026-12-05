@@ -39,7 +39,7 @@ pub async fn financial_news(category: &str, query: Option<&str>, limit: usize) -
     );
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(20))
-        .user_agent("NEXORA/0.1.15 (personal command center; GDELT DOC client)")
+        .user_agent("NEXORA/0.1.16 (personal command center; GDELT DOC client)")
         .build()?;
     let response = client.get(&url).send().await?;
     let status = response.status();
