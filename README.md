@@ -28,6 +28,7 @@ Android builds require JDK 17, Android SDK/NDK, and Rust Android targets. GitHub
 - Weather: BMKG public forecast API when the user configures an `adm4` region code.
 - CVE watcher: CISA Known Exploited Vulnerabilities JSON feed, filtered locally by user keywords and deduped into notifications. CVE matches and Notification Center entries are paginated 5 per page with Previous/Next controls.
 - GitHub Repo Search uses the public GitHub REST API search endpoint without a token; GitHub unauthenticated search rate limits apply.
+- PDF Diagram builds a local structure diagram from extracted PDF text (text layer or OCR): title node, detected sections, key points, keywords, SVG rendering, and Mermaid export. It is a local heuristic summary, not an external AI interpretation.
 - Financial news: GDELT DOC 2.0 API (free, no API key) for global financial headlines. GDELT provides titles and metadata, not full article bodies; NEXORA links to the original source and caches results with source/time labels.
 
 ## Security notes

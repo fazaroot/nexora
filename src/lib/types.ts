@@ -75,6 +75,8 @@ export interface LanDiscoveryResult { subnet: string; local_ip: string | null; g
 export interface SpeedTestResult { download_mbps: number | null; upload_mbps: number | null; latency_ms: number | null; jitter_ms: number | null; download_bytes: number; upload_bytes: number; server: string; message: string; checked_at: string }
 export interface GithubRepo { full_name: string; html_url: string; description: string | null; language: string | null; stars: number; forks: number; open_issues: number; updated_at: string; owner_login: string }
 export interface GithubSearchResult { query: string; sort: string; page: number; per_page: number; total_count: number; incomplete_results: boolean; repos: GithubRepo[]; source: string; fetched_at: string }
+export interface PdfDiagramSection { title: string; points: string[]; keywords: string[] }
+export interface PdfDiagramResult { title: string; summary: string; keywords: string[]; sections: PdfDiagramSection[]; mermaid: string; node_count: number; generated_at: string }
 export interface DocumentExtractResult { file_name: string; format: string; method: string; text: string; char_count: number; word_count: number; sections: number; warnings: string[]; needs_ocr: boolean; ocr_kind: string | null }
 export interface FinancialNewsArticle { title: string; url: string; domain: string; source_country: string; language: string; seen_at: string; image_url: string | null }
 export interface FinancialNewsResult { articles: FinancialNewsArticle[]; category: string; query: string; source: string; fetched_at: string; from_cache: boolean; errors: string[] }

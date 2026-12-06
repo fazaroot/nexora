@@ -2,6 +2,7 @@ pub mod ai;
 pub mod backup;
 pub mod crypto;
 pub mod cve;
+pub mod diagram;
 pub mod documents;
 pub mod db;
 pub mod earthquake;

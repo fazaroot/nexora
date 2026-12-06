@@ -3,14 +3,14 @@ import QRCode from 'qrcode';
 import jsQR from 'jsqr';
 import { api } from '../lib/api';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import type { DocumentExtractResult, GithubSearchResult, LanDiscoveryResult, LocationIntegrityResult, NetworkDiagnosticResult, PortScanResult, SpeedTestResult, TcpPingResult, WifiAnalysisResult } from '../lib/types';
+import type { DocumentExtractResult, GithubSearchResult, LanDiscoveryResult, LocationIntegrityResult, NetworkDiagnosticResult, PdfDiagramResult, PortScanResult, SpeedTestResult, TcpPingResult, WifiAnalysisResult } from '../lib/types';
 import { Card, ErrorBox, Field, SectionTitle, StatusPill, SuccessBox } from '../components/ui';
 import { bytesLabel } from '../lib/utils';
 
-type ToolId = 'converter' | 'calculator' | 'password' | 'json' | 'base64' | 'timestamp' | 'text' | 'network' | 'wifi' | 'lan' | 'speedtest' | 'ping' | 'github' | 'netdiag' | 'portscan' | 'fakegps' | 'qr' | 'ocr' | 'file';
+type ToolId = 'converter' | 'calculator' | 'password' | 'json' | 'base64' | 'timestamp' | 'text' | 'network' | 'wifi' | 'lan' | 'speedtest' | 'ping' | 'github' | 'netdiag' | 'portscan' | 'fakegps' | 'qr' | 'ocr' | 'pdfdiagram' | 'file';
 
 const tools: { id: ToolId; label: string }[] = [
-  { id: 'converter', label: 'Unit Converter' }, { id: 'calculator', label: 'Calculator' }, { id: 'password', label: 'Password Generator' }, { id: 'json', label: 'JSON Formatter' }, { id: 'base64', label: 'Base64' }, { id: 'timestamp', label: 'Timestamp' }, { id: 'text', label: 'Text Tools' }, { id: 'network', label: 'Network Info' }, { id: 'wifi', label: 'WiFi Analyzer' }, { id: 'lan', label: 'LAN Discovery' }, { id: 'speedtest', label: 'Speed Test' }, { id: 'ping', label: 'Ping TCP' }, { id: 'github', label: 'GitHub Repo' }, { id: 'netdiag', label: 'Network Diagnostic' }, { id: 'portscan', label: 'Port Scan' }, { id: 'fakegps', label: 'Anti Fake GPS' }, { id: 'qr', label: 'QR Tools' }, { id: 'ocr', label: 'OCR & Dokumen' }, { id: 'file', label: 'File Info' },
+  { id: 'converter', label: 'Unit Converter' }, { id: 'calculator', label: 'Calculator' }, { id: 'password', label: 'Password Generator' }, { id: 'json', label: 'JSON Formatter' }, { id: 'base64', label: 'Base64' }, { id: 'timestamp', label: 'Timestamp' }, { id: 'text', label: 'Text Tools' }, { id: 'network', label: 'Network Info' }, { id: 'wifi', label: 'WiFi Analyzer' }, { id: 'lan', label: 'LAN Discovery' }, { id: 'speedtest', label: 'Speed Test' }, { id: 'ping', label: 'Ping TCP' }, { id: 'github', label: 'GitHub Repo' }, { id: 'netdiag', label: 'Network Diagnostic' }, { id: 'portscan', label: 'Port Scan' }, { id: 'fakegps', label: 'Anti Fake GPS' }, { id: 'qr', label: 'QR Tools' }, { id: 'ocr', label: 'OCR & Dokumen' }, { id: 'pdfdiagram', label: 'PDF Diagram' }, { id: 'file', label: 'File Info' },
 ];
 
 export function UtilitiesPage() {
@@ -39,6 +39,7 @@ export function UtilitiesPage() {
       {tool === 'fakegps' && <AntiFakeGps />}
       {tool === 'qr' && <QrTools />}
       {tool === 'ocr' && <OcrDocuments />}
+      {tool === 'pdfdiagram' && <PdfDiagram />}
       {tool === 'file' && <FileInfo />}
     </div>
   );
@@ -306,6 +307,96 @@ function OcrDocuments() {
     }
   };
   return <Card><SectionTitle title="OCR & Ekstraksi Dokumen" subtitle="Proses lokal di perangkat. PDF memakai text layer dulu lalu OCR scan bila kosong; gambar memakai OCR ML Kit Latin/Indonesia. DOCX/PPTX/XLSX/ODF/EPUB diekstrak dari struktur dokumen, gambar tertanam bisa di-OCR pada mode OCR. Format lama .doc/.ppt/.xls biner perlu disimpan ulang sebagai format modern atau PDF." />{error && <ErrorBox message={error} />}{message && <SuccessBox message={message} />}<div className="grid gap-3 md:grid-cols-[1fr_220px]"><Field label="Pilih file (maks 25 MB)"><input className="input" type="file" accept="image/*,.pdf,.docx,.pptx,.xlsx,.odt,.ods,.odp,.epub,.txt,.md,.csv,.tsv,.json,.xml,.html,.htm,.rtf,.zip,.log,.yaml,.yml,.toml,.ini" onChange={(e) => { const file = e.target.files?.[0]; if (file) extract(file); }} /></Field><Field label="Mode"><select className="input" value={mode} onChange={(e) => setMode(e.target.value as typeof mode)}><option value="auto">Otomatis</option><option value="text">Teks saja</option><option value="ocr">OCR paksa</option></select></Field></div><p className="muted mt-3 text-sm">Didukung: JPG/PNG/WebP/GIF/BMP, PDF, DOCX, PPTX, XLSX, ODT, ODS, ODP, EPUB, TXT, MD, CSV, JSON, XML, HTML, RTF, dan ZIP berisi dokumen. OCR PDF dibatasi 20 halaman pertama agar proses tetap ringan.</p>{loading && <p className="glass-soft mt-4 p-4">Memproses {fileName}…</p>}{result && <div className="mt-4 space-y-3"><div className="grid gap-3 md:grid-cols-4"><Metric label="Format" value={result.format} /><Metric label="Metode" value={result.method} /><Metric label="Kata" value={String(result.word_count)} /><Metric label="Bagian" value={String(result.sections)} /></div>{result.warnings.map((warning) => <p key={warning} className="glass-soft p-3 text-sm text-[var(--warning)]">{warning}</p>)}<Field label="Hasil teks"><textarea className="input min-h-72" value={result.text} readOnly /></Field><div className="flex flex-wrap gap-2"><button className="btn" disabled={!result.text} onClick={() => navigator.clipboard?.writeText(result.text).then(() => setMessage('Hasil disalin.')).catch((err) => setError(String(err)))}>Copy hasil</button><button className="btn btn-primary" disabled={!result.text} onClick={saveNote}>Simpan ke Catatan</button></div></div>}</Card>;
+}
+
+function wrapDiagramText(value: string, maxChars: number) {
+  const words = value.split(/\s+/).filter(Boolean);
+  const lines: string[] = [];
+  let current = '';
+  for (const word of words) {
+    const next = current ? `${current} ${word}` : word;
+    if (next.length > maxChars && current) { lines.push(current); current = word; } else current = next;
+  }
+  if (current) lines.push(current);
+  return lines.slice(0, 5);
+}
+
+function downloadTextFile(name: string, content: string, type: string) {
+  const blob = new Blob([content], { type });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+function PdfDiagram() {
+  const [fileName, setFileName] = useState('');
+  const [extracted, setExtracted] = useState<DocumentExtractResult | null>(null);
+  const [diagram, setDiagram] = useState<PdfDiagramResult | null>(null);
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const [loading, setLoading] = useState(false);
+  const svgRef = useRef<SVGSVGElement>(null);
+  const layout = useMemo(() => {
+    if (!diagram) return null;
+    const rootLines = wrapDiagramText(diagram.title, 34);
+    const rootHeight = rootLines.length * 19 + 34;
+    let y = 24 + rootHeight + 58;
+    const sections = diagram.sections.map((section) => {
+      const titleLines = wrapDiagramText(section.title, 25);
+      const keywordLine = section.keywords.length ? section.keywords.join(' • ') : '';
+      const sectionHeight = Math.max(64, titleLines.length * 17 + (keywordLine ? 24 : 0) + 28);
+      const points = section.points.map((point) => {
+        const lines = wrapDiagramText(point, 44);
+        return { text: point, lines, height: lines.length * 16 + 28 };
+      });
+      const pointsHeight = points.reduce((sum, point) => sum + point.height, 0) + Math.max(0, points.length - 1) * 12;
+      const blockHeight = Math.max(sectionHeight, pointsHeight);
+      const currentY = y;
+      let pointY = currentY;
+      const positionedPoints = points.map((point) => { const item = { ...point, y: pointY }; pointY += point.height + 12; return item; });
+      y += blockHeight + 34;
+      return { ...section, titleLines, keywordLine, y: currentY, height: sectionHeight, blockHeight, points: positionedPoints };
+    });
+    return { rootLines, rootHeight, sections, height: y + 10 };
+  }, [diagram]);
+  const build = async (file: File) => {
+    setLoading(true); setError(''); setMessage(''); setExtracted(null); setDiagram(null); setFileName(file.name);
+    try {
+      if (!file.name.toLowerCase().endsWith('.pdf')) throw new Error('Pilih file PDF.');
+      if (file.size > 25 * 1024 * 1024) throw new Error('PDF maksimal 25 MB untuk proses lokal.');
+      const buffer = new Uint8Array(await file.arrayBuffer());
+      let binary = '';
+      for (let index = 0; index < buffer.length; index += 8192) binary += String.fromCharCode(...buffer.subarray(index, index + 8192));
+      const result = await api.extractDocumentText(file.name, btoa(binary), 'auto');
+      setExtracted(result);
+      const built = await api.buildPdfDiagram(result.file_name, result.text);
+      setDiagram(built);
+      setMessage('Diagram PDF selesai dibuat lokal.');
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setLoading(false);
+    }
+  };
+  const saveNote = async () => {
+    if (!diagram) return;
+    try {
+      const body = `${diagram.summary}\n\nKata kunci: ${diagram.keywords.join(', ')}\n\n${diagram.sections.map((section) => `## ${section.title}\n${section.points.map((point) => `- ${point}`).join('\n')}`).join('\n\n')}\n\n\`\`\`mermaid\n${diagram.mermaid}\n\`\`\``;
+      await api.saveNote({ id: null, title: `Diagram ${diagram.title}`, body, folder: 'PDF Diagram', tags: ['pdf', 'diagram'], pinned: false, archived: false });
+      setMessage('Diagram disimpan ke Catatan folder PDF Diagram.');
+      setError('');
+    } catch (err) { setError(String(err)); }
+  };
+  const downloadSvg = () => {
+    if (!svgRef.current || !diagram) return;
+    const clone = svgRef.current.cloneNode(true) as SVGSVGElement;
+    clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+    downloadTextFile(`${diagram.title.replace(/[^a-z0-9]+/gi, '-').toLowerCase() || 'pdf-diagram'}.svg`, new XMLSerializer().serializeToString(clone), 'image/svg+xml');
+  };
+  return <Card><SectionTitle title="PDF Diagram" subtitle="Rangkum PDF jadi diagram lokal seperti peta struktur dokumen: judul di tengah atas, cabang bagian, lalu poin penting tiap bagian. PDF scan memakai OCR yang sama dengan OCR & Dokumen." />{error && <ErrorBox message={error} />}{message && <SuccessBox message={message} />}<Field label="Pilih PDF (maks 25 MB)"><input className="input" type="file" accept=".pdf,application/pdf" onChange={(e) => { const file = e.target.files?.[0]; if (file) build(file); }} /></Field>{loading && <p className="glass-soft mt-4 p-4">Membaca dan membuat diagram {fileName}…</p>}{extracted && <div className="mt-4 grid gap-3 md:grid-cols-4"><Metric label="Metode" value={extracted.method} /><Metric label="Kata" value={String(extracted.word_count)} /><Metric label="Bagian teks" value={String(extracted.sections)} /><Metric label="Node diagram" value={diagram ? String(diagram.node_count) : '—'} /></div>}{extracted?.warnings.map((warning) => <p key={warning} className="glass-soft mt-3 p-3 text-sm text-[var(--warning)]">{warning}</p>)}{diagram && layout && <div className="mt-4 space-y-4"><div className="glass-soft p-3"><p className="faint text-xs font-bold uppercase">Ringkasan</p><p className="mt-1 break-words [overflow-wrap:anywhere]">{diagram.summary}</p><div className="mt-2 flex flex-wrap gap-2">{diagram.keywords.map((keyword) => <span key={keyword} className="chip">{keyword}</span>)}</div></div><div className="overflow-x-auto rounded-3xl border border-[var(--border)] bg-[rgba(8,11,18,.55)] p-2"><svg ref={svgRef} viewBox={`0 0 760 ${layout.height}`} width="760" height={layout.height} className="min-w-[760px]" role="img" aria-label={`Diagram ${diagram.title}`}><defs><marker id="pdf-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#FF951E" /></marker></defs><rect x="230" y="24" width="300" height={layout.rootHeight} rx="20" fill="rgba(255,121,0,.18)" stroke="#FF951E" strokeWidth="2" /><text x="380" y={24 + 28} textAnchor="middle" fill="#F5F7FA" fontSize="16" fontWeight="800">{layout.rootLines.map((line, index) => <tspan key={index} x="380" dy={index === 0 ? 0 : 19}>{line}</tspan>)}</text>{layout.sections.map((section) => <g key={section.title}><path d={`M380 ${24 + layout.rootHeight} C380 ${section.y - 24}, 160 ${section.y - 24}, 160 ${section.y}`} fill="none" stroke="#FF951E" strokeWidth="2" markerEnd="url(#pdf-arrow)" /><rect x="40" y={section.y} width="240" height={section.height} rx="18" fill="rgba(25,32,46,.95)" stroke="#FF951E" strokeWidth="1.5" /><text x="56" y={section.y + 27} fill="#F5F7FA" fontSize="14" fontWeight="800">{section.titleLines.map((line, index) => <tspan key={index} x="56" dy={index === 0 ? 0 : 17}>{line}</tspan>)}</text>{section.keywordLine && <text x="56" y={section.y + section.height - 12} fill="#AAB4C5" fontSize="10">{section.keywordLine}</text>}{section.points.map((point) => <g key={point.text}><path d={`M280 ${section.y + section.height / 2} C320 ${section.y + section.height / 2}, 320 ${point.y + point.height / 2}, 360 ${point.y + point.height / 2}`} fill="none" stroke="#55A8FF" strokeWidth="1.6" markerEnd="url(#pdf-arrow)" /><rect x="360" y={point.y} width="360" height={point.height} rx="16" fill="rgba(18,25,39,.95)" stroke="#55A8FF" strokeWidth="1.2" /><text x="376" y={point.y + 24} fill="#F5F7FA" fontSize="12">{point.lines.map((line, index) => <tspan key={index} x="376" dy={index === 0 ? 0 : 16}>{line}</tspan>)}</text></g>)}</g>)}</svg></div><div className="flex flex-wrap gap-2"><button className="btn" onClick={() => navigator.clipboard?.writeText(diagram.mermaid).then(() => setMessage('Mermaid disalin.')).catch((err) => setError(String(err)))}>Copy Mermaid</button><button className="btn" onClick={() => downloadTextFile('pdf-diagram.mmd', diagram.mermaid, 'text/plain')}>Download Mermaid</button><button className="btn" onClick={downloadSvg}>Download SVG</button><button className="btn btn-primary" onClick={saveNote}>Simpan ke Catatan</button></div><Field label="Mermaid"><textarea className="input min-h-48 font-mono text-xs" value={diagram.mermaid} readOnly /></Field></div>}</Card>;
 }
 
 function FileInfo() {

@@ -2,7 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import type {
   AiChatOutput, AiMessage, AiProvider, AiProviderInput, AlarmInput, AlarmItem, AlarmNativeStatus, AlarmSoundInfo, AppInfo, AuthInput, CalendarEvent, CalendarEventInput, ConnectionHistory, CryptoAlert, CryptoOverview, CryptoWatchlistItem,
   DashboardWidget, DocumentExtractResult, EarthquakeRecord, EarthquakeRefresh, ExecOutput, IndicatorSet, Kline, LadderInput, LadderOutput, LocalCommandOutput, LocalDeviceInfo, LocalDirectory, LocalRoot, Note, NoteInput, NotificationItem, PositionSizeInput, PositionSizeOutput, TradePlanInput, TradePlanOutput,
-  BackupInfo, BiometricStatus, CveRefresh, FileTransferResult, FinancialNewsResult, GithubSearchResult, LanDiscoveryResult, LocationIntegrityResult, NetworkDiagnosticResult, PortScanResult, SftpList, SpeedTestResult, SshSnippet, SshSnippetInput, SshTestResult, StorageInfo, TaskInput, TaskItem, TcpPingResult, Ticker24h, TradeJournalEntry, TradeJournalInput, VaultStatus, VpsMetrics, VpsServer, VpsServerInput, WeatherSummary, WifiAnalysisResult, WorldClock,
+  BackupInfo, BiometricStatus, CveRefresh, FileTransferResult, FinancialNewsResult, GithubSearchResult, LanDiscoveryResult, LocationIntegrityResult, NetworkDiagnosticResult, PdfDiagramResult, PortScanResult, SftpList, SpeedTestResult, SshSnippet, SshSnippetInput, SshTestResult, StorageInfo, TaskInput, TaskItem, TcpPingResult, Ticker24h, TradeJournalEntry, TradeJournalInput, VaultStatus, VpsMetrics, VpsServer, VpsServerInput, WeatherSummary, WifiAnalysisResult, WorldClock,
 } from './types';
 
 const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -387,6 +387,7 @@ export const api = {
   async clearAndroidExitLog() { if (!isTauri) return; return call('clear_android_exit_log'); },
   async locationIntegrity(): Promise<LocationIntegrityResult> { return isTauri ? call('location_integrity') : { permission_granted: false, status: 'unavailable', message: 'Anti Fake GPS hanya tersedia di Android', mock_apps: [] }; },
   async financialNews(category: string, query?: string, limit = 25): Promise<FinancialNewsResult> { if (!isTauri) throw new Error('Berita finansial hanya tersedia di aplikasi Tauri/Android'); return call('financial_news', { category, query: query ?? null, limit }); },
+  async buildPdfDiagram(fileName: string, text: string): Promise<PdfDiagramResult> { if (!isTauri) throw new Error('PDF Diagram hanya tersedia di aplikasi Android'); return call('build_pdf_diagram', { fileName, text }); },
   async extractDocumentText(name: string, dataBase64: string, mode: string): Promise<DocumentExtractResult> {
     if (isTauri) return call('extract_document_text', { name, dataBase64, mode });
     const ext = name.split('.').pop()?.toLowerCase() ?? '';

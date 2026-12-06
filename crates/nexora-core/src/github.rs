@@ -129,7 +129,7 @@ pub async fn search_repositories(query: &str, sort: &str, language: Option<Strin
         .map_err(|err| NexoraError::Validation(format!("URL GitHub tidak valid: {err}")))?;
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(15))
-        .user_agent("NEXORA/0.1.17 GitHub repo search")
+        .user_agent("NEXORA/0.1.18 GitHub repo search")
         .build()?;
     let response = client.get(url)
         .header(reqwest::header::ACCEPT, "application/vnd.github+json")
