@@ -75,4 +75,5 @@ jobs:
         with:
           name: NEXORA-debug-apk
           path: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+          retention-days: 7
           if-no-files-found: error
